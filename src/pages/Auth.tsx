@@ -23,6 +23,7 @@ import {
   Chrome,
   Apple,
 } from "lucide-react";
+import { AuthLogo } from "@/components/layout/AuthLogo";
 
 // Tabs a link may open directly (the assistant links to ?tab=register).
 const AUTH_TABS = ["login", "register"];
@@ -221,9 +222,7 @@ const Auth = () => {
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-gradient-to-br from-primary to-primary/80 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
-            <span className="text-primary-foreground font-bold text-2xl">C</span>
-          </div>
+          <AuthLogo />
           <h1 className="text-2xl font-bold text-foreground">
             Welcome to Capimax<span className="text-primary">PropShare</span>
           </h1>

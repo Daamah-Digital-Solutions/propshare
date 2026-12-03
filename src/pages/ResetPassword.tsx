@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { authApi, ApiError } from "@/lib/api";
 import { Lock, Eye, EyeOff, ArrowRight } from "lucide-react";
+import { AuthLogo } from "@/components/layout/AuthLogo";
 
 /** Target of the password-reset email link: /reset-password?token=…
  *  Posts the token + new password to /api/v1/auth/password/reset. */
@@ -52,9 +53,7 @@ export default function ResetPassword() {
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-gradient-to-br from-primary to-primary/80 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
-            <span className="text-primary-foreground font-bold text-2xl">C</span>
-          </div>
+          <AuthLogo />
           <h1 className="text-2xl font-bold text-foreground">Reset your password</h1>
           <p className="text-muted-foreground mt-2">Choose a new password for your account.</p>
         </div>

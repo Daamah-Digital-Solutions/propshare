@@ -6,6 +6,7 @@ import { authApi, ApiError } from "@/lib/api";
 import { CheckCircle2, LogIn, XCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { roleHome } from "@/lib/roles";
+import { AuthLogo } from "@/components/layout/AuthLogo";
 
 /** Target of the email-verification link: /verify-email?token=…
  *
@@ -61,9 +62,7 @@ export default function VerifyEmail() {
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-gradient-to-br from-primary to-primary/80 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
-            <span className="text-primary-foreground font-bold text-2xl">C</span>
-          </div>
+          <AuthLogo />
           <h1 className="text-2xl font-bold text-foreground">Email verification</h1>
         </div>
 
