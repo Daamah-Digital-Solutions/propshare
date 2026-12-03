@@ -102,7 +102,9 @@ export function MainLayout({ children }: MainLayoutProps) {
           </header>
 
           {/* Main Content */}
-          <main className="flex-1 pb-20 lg:pb-0">
+          {/* below lg: room for the bottom bar AND the assistant button above it, so the end of
+              every page can scroll clear of both (client 2026-12-03) */}
+          <main className="flex-1 pb-40 lg:pb-0">
             {children}
           </main>
 

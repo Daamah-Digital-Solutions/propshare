@@ -779,8 +779,9 @@ export function AssistantWidget({ status: initialStatus }: { status: AssistantSt
     <>
       {!open && (
         <div className="fixed bottom-[calc(5rem_+_env(safe-area-inset-bottom))] right-4 z-[60] flex flex-col items-end gap-2 lg:bottom-5 lg:right-5">
+          {/* not on a phone: there it sat over the page (client 2026-12-03); the button stays */}
           {teaser && (
-            <div className="relative max-w-[250px] animate-in fade-in slide-in-from-bottom-2 rounded-2xl border border-border bg-card px-4 py-3 text-sm shadow-xl duration-500">
+            <div className="relative hidden max-w-[250px] sm:block animate-in fade-in slide-in-from-bottom-2 rounded-2xl border border-border bg-card px-4 py-3 text-sm shadow-xl duration-500">
               <button
                 type="button"
                 aria-label="Dismiss"
