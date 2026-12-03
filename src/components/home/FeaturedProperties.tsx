@@ -7,6 +7,7 @@ import { assetUrl, propertyApi } from "@/lib/api";
 import { assetValue, cardReturn } from "@/lib/properties";
 import { fundedPct } from "@/lib/funding";
 import CardSalesStats from "@/components/marketplace/CardSalesStats";
+import { ExitEligibleTag, PhotoShade, PhotoTag } from "@/components/marketplace/PhotoTag";
 
 interface Property {
   id: string;
@@ -46,14 +47,18 @@ const PropertyCard = ({ property }: { property: Property }) => {
           alt={property.title}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         />
-        <div className="absolute top-4 left-4 flex gap-2">
+        <PhotoShade />
+        <div className="absolute top-4 left-4 flex flex-wrap gap-2">
           {getStatusBadge()}
           {property.type === "construction" && (
-            <Badge variant="outline" className="bg-background/80 backdrop-blur-sm">
-              <Clock size={12} className="mr-1" />
+            <PhotoTag className="bg-warning text-warning-foreground">
+              <Clock size={12} aria-hidden="true" />
               Under Construction
-            </Badge>
+            </PhotoTag>
           )}
+        </div>
+        <div className="absolute bottom-4 right-4">
+          <ExitEligibleTag />
         </div>
       </div>
 

@@ -14,6 +14,7 @@ import {
 import type { Property } from "@/pages/Marketplace";
 import { fundingBar, fundingText } from "@/lib/funding";
 import CardSalesStats from "@/components/marketplace/CardSalesStats";
+import { ExitEligibleTag, PhotoShade, PhotoTag } from "@/components/marketplace/PhotoTag";
 
 interface PropertyGridProps {
   properties: Property[];
@@ -22,13 +23,13 @@ interface PropertyGridProps {
 
 const ownershipLabel = (m?: Property["ownershipModel"]) => {
   switch (m) {
-    case "ready-income": return { label: "INCOME GENERATING", tone: "bg-success/10 text-success border-success/30" };
-    case "installment": return { label: "INSTALLMENT", tone: "bg-amber-500/10 text-amber-600 border-amber-500/30" };
-    case "future": return { label: "FUTURE", tone: "bg-blue-500/10 text-blue-500 border-blue-500/30" };
-    case "option": return { label: "OPTION", tone: "bg-violet-500/10 text-violet-500 border-violet-500/30" };
-    case "shared-development": return { label: "SHARED DEVELOPMENT", tone: "bg-fuchsia-500/10 text-fuchsia-500 border-fuchsia-500/30" };
-    case "ready-portfolio": return { label: "READY PORTFOLIO", tone: "bg-teal-500/10 text-teal-600 border-teal-500/30" };
-    case "construction-portfolio": return { label: "CONSTRUCTION PORTFOLIO", tone: "bg-orange-500/10 text-orange-600 border-orange-500/30" };
+    case "ready-income": return { label: "INCOME GENERATING", tone: "bg-success/10 text-success border-success/30", solid: "bg-emerald-700 text-white tracking-wide" };
+    case "installment": return { label: "INSTALLMENT", tone: "bg-amber-500/10 text-amber-600 border-amber-500/30", solid: "bg-amber-700 text-white tracking-wide" };
+    case "future": return { label: "FUTURE", tone: "bg-blue-500/10 text-blue-500 border-blue-500/30", solid: "bg-blue-700 text-white tracking-wide" };
+    case "option": return { label: "OPTION", tone: "bg-violet-500/10 text-violet-500 border-violet-500/30", solid: "bg-violet-700 text-white tracking-wide" };
+    case "shared-development": return { label: "SHARED DEVELOPMENT", tone: "bg-fuchsia-500/10 text-fuchsia-500 border-fuchsia-500/30", solid: "bg-fuchsia-700 text-white tracking-wide" };
+    case "ready-portfolio": return { label: "READY PORTFOLIO", tone: "bg-teal-500/10 text-teal-600 border-teal-500/30", solid: "bg-teal-700 text-white tracking-wide" };
+    case "construction-portfolio": return { label: "CONSTRUCTION PORTFOLIO", tone: "bg-orange-500/10 text-orange-600 border-orange-500/30", solid: "bg-orange-700 text-white tracking-wide" };
     default: return null;
   }
 };
@@ -73,8 +74,12 @@ const PropertyCard = ({ property, viewMode }: { property: Property; viewMode: "g
               alt={property.title}
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             />
+            <PhotoShade />
             <div className="absolute top-4 left-4 flex gap-2">
               {getStatusBadge()}
+            </div>
+            <div className="absolute bottom-4 left-4">
+              <ExitEligibleTag />
             </div>
           </div>
 
@@ -178,27 +183,27 @@ const PropertyCard = ({ property, viewMode }: { property: Property; viewMode: "g
             alt={property.title}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
+          <PhotoShade />
           <div className="absolute top-4 left-4 flex gap-2 flex-wrap">
             {getStatusBadge()}
           </div>
-          <div className="absolute top-4 right-4 flex flex-col items-end gap-1">
-            <Badge variant="outline" className="bg-background/80 backdrop-blur-sm">
-              {getTypeBadge()}
-            </Badge>
+          <div className="absolute top-4 right-4 flex flex-col items-end gap-1.5">
+            <PhotoTag className="bg-white text-slate-900">{getTypeBadge()}</PhotoTag>
             {ownership && (
-              <span className={`text-[10px] font-semibold tracking-wide px-2 py-0.5 rounded-full border bg-background/80 backdrop-blur-sm ${ownership.tone}`}>
-                {ownership.label}
-              </span>
+              <PhotoTag className={ownership.solid}>{ownership.label}</PhotoTag>
             )}
           </div>
-          {property.propertyStatus === "construction" && (
-            <div className="absolute bottom-4 left-4">
-              <Badge variant="outline" className="bg-background/80 backdrop-blur-sm border-warning text-warning font-semibold">
-                <Clock size={12} className="mr-1" />
+          <div className="absolute bottom-4 inset-x-4 flex flex-wrap items-end justify-between gap-1.5">
+            {property.propertyStatus === "construction" ? (
+              <PhotoTag className="bg-warning text-warning-foreground">
+                <Clock size={12} aria-hidden="true" />
                 UNDER CONSTRUCTION
-              </Badge>
-            </div>
-          )}
+              </PhotoTag>
+            ) : (
+              <span />
+            )}
+            <ExitEligibleTag />
+          </div>
         </div>
 
         {/* Content */}
