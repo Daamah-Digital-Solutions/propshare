@@ -395,6 +395,30 @@ CORE_FIELDS: tuple[FieldSpec, ...] = (
         kind="percent",
         group=GROUP_OFFERING,
     ),
+    # 0049 (client 2026-12-03): sold or reserved outside the platform before it went live
+    FieldSpec(
+        "entered_funded_pct",
+        "Already funded outside the platform (%)",
+        "Optional. The share of the units sold or reserved before the listing came to the "
+        "platform, from 0 to 100. Leave blank for none. The card and the property page show "
+        "this or the share sold on the platform, whichever is larger, and the bar moves on "
+        "its own as investors buy.",
+        "35",
+        kind="percent",
+        group=GROUP_OFFERING,
+        default=0,
+    ),
+    FieldSpec(
+        "entered_investors",
+        "Investors outside the platform",
+        "Optional. How many investors already hold units from those sales. Leave blank for "
+        "none. The card and the property page show this or the number of investors on the "
+        "platform, whichever is larger.",
+        "12",
+        kind="int",
+        group=GROUP_OFFERING,
+        default=0,
+    ),
     FieldSpec(
         "offplan_payment",
         "How investors pay",

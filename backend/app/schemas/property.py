@@ -133,6 +133,9 @@ class PropertySummaryOut(BaseModel):
     total_return: float | None
     funded_amount: float
     funding_progress: float
+    # what the listing shows as funded, in percent: the larger of what the admin entered (sold
+    # outside the platform) and the units sold on the platform / all its units (0049)
+    funded_pct: float = 0.0
     total_units: int
     available_units: int
     investors_count: int

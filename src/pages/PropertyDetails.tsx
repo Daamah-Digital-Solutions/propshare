@@ -40,7 +40,7 @@ import { ExitButton } from "@/components/exit/ExitButton";
 import { Loader2 } from "lucide-react";
 import { assetUrl, brokerApi, propertyApi, type PropertyDetail } from "@/lib/api";
 import { assetValue } from "@/lib/properties";
-import { fundedPct } from "@/lib/funding";
+import { fundedPct, LIVE_REFRESH_MS } from "@/lib/funding";
 import InvestmentModelSection from "@/components/property/InvestmentModelSection";
 import DueDiligenceTab from "@/components/property/DueDiligenceTab";
 import { textDir } from "@/lib/textDir";
@@ -149,6 +149,8 @@ const PropertyDetails = () => {
     queryKey: ["property", id, preview],
     queryFn: () => propertyApi.get(id as string, preview),
     enabled: !!id,
+    // funding and investors move as people buy: the open page follows without a reload
+    refetchInterval: LIVE_REFRESH_MS,
   });
 
   const propertyData = data ? toViewModel(data) : null;

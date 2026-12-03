@@ -60,7 +60,8 @@ def _prop(
         inv=investors,
         c=json.dumps(content),
     )
-    # the investors are the people holding units now (client letter, 2026-11-18): one each
+    # the investors are the different people who bought on the platform (client 2026-12-03,
+    # as on Capimax BRX): one purchase of 2 units each, with the units it gave them
     for _ in range(investors):
         uid = str(uuid.uuid4())
         db(
@@ -71,6 +72,12 @@ def _prop(
         db(
             "INSERT INTO ownership_ledger (user_id, property_id, units, unit_price, reason) "
             "VALUES (:u, :p, 2, 100, 'purchase')",
+            u=uid,
+            p=pid,
+        )
+        db(
+            "INSERT INTO investments (user_id, property_id, units, amount, status) "
+            "VALUES (:u, :p, 2, 200, 'confirmed')",
             u=uid,
             p=pid,
         )

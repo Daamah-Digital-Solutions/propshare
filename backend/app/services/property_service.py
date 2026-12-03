@@ -26,8 +26,8 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.audit import write_audit
 from app.core.config import get_settings
 from app.core.errors import AppError
-from app.models import OwnershipLedger, Property
-from app.models.base import PropertyStatus
+from app.models import Investment, Property
+from app.models.base import InvestmentStatus, PropertyStatus
 from app.models.identity import User
 from app.schemas.property import OWNERSHIP_MODELS
 from app.services import listing_translation
@@ -112,11 +112,10 @@ def serialize_summary(prop: Property, owner_names: dict[uuid.UUID, str | None]) 
         "funding_progress": _num(prop.funding_progress),
         "total_units": prop.total_units,
         "available_units": prop.available_units,
-        # the people who hold it now (live_investors) when the caller counted them, else the
-        # running count of purchases kept on the row
-        "investors_count": getattr(prop, "_live_investors", None)
-        if getattr(prop, "_live_investors", None) is not None
-        else prop.investors_count,
+        # the larger of what the admin entered (sold outside the platform) and what the
+        # platform counts; recomputed on every read, so a purchase shows at once
+        "funded_pct": round(shown_funding_pct(prop), 4),
+        "investors_count": shown_investors(prop),
         "developer_name": _developer_name(prop, owner_names),
         "developer_slug": developer_slug(_developer_name(prop, owner_names)),
     }
@@ -158,30 +157,79 @@ async def get_owned_for_update(
     return prop
 
 
+# A purchase that went through (paid, or held as units); a plan that was started.
+_BOUGHT = (InvestmentStatus.confirmed, InvestmentStatus.active, InvestmentStatus.completed)
+_PLAN_STARTED = ("active", "completed")
+
+
 async def attach_live_investors(session: AsyncSession, props: list[Property]) -> None:
-    """Count, for each listing, the people who hold it now: units in the ownership ledger, or an
-    installment plan still running. A buyer who bought twice is one investor, and one who sold
-    everything is none (the running investors_count counts purchases). Stored on the objects as
-    a transient attribute that serialize_summary reads; nothing is written."""
+    """What the platform itself counts for each listing, as on Capimax BRX (client 2026-12-03):
+
+    * units sold on the platform: units bought from the listing (a purchase that went through)
+      plus the units of every installment plan started on it. A resale on the secondary market
+      or to a liquidity provider moves units between people and is not counted, so it never
+      inflates the figure;
+    * investors: the different people with such a purchase or plan (one who bought twice is
+      one investor).
+
+    Stored on the objects as transient attributes that serialize_summary reads; nothing is
+    written. serialize_summary shows the larger of these and what the admin entered."""
     ids = [p.id for p in props]
     if not ids:
         return
     from app.models.installments import InstallmentPlan
 
-    held = (
-        select(OwnershipLedger.property_id.label("pid"), OwnershipLedger.user_id.label("uid"))
-        .where(OwnershipLedger.property_id.in_(ids))
-        .group_by(OwnershipLedger.property_id, OwnershipLedger.user_id)
-        .having(func.sum(OwnershipLedger.units) > 0)
+    bought = select(
+        Investment.property_id.label("pid"),
+        Investment.user_id.label("uid"),
+        Investment.units.label("units"),
+    ).where(Investment.property_id.in_(ids), Investment.status.in_(_BOUGHT))
+    planned = select(
+        InstallmentPlan.property_id.label("pid"),
+        InstallmentPlan.investor_id.label("uid"),
+        InstallmentPlan.units_total.label("units"),
+    ).where(InstallmentPlan.property_id.in_(ids), InstallmentPlan.status.in_(_PLAN_STARTED))
+    both = bought.union_all(planned).subquery()
+    rows = await session.execute(
+        select(
+            both.c.pid,
+            func.coalesce(func.sum(both.c.units), 0),
+            func.count(func.distinct(both.c.uid)),
+        ).group_by(both.c.pid)
     )
-    paying = select(
-        InstallmentPlan.property_id.label("pid"), InstallmentPlan.investor_id.label("uid")
-    ).where(InstallmentPlan.property_id.in_(ids), InstallmentPlan.status == "active")
-    both = held.union(paying).subquery()
-    rows = await session.execute(select(both.c.pid, func.count()).group_by(both.c.pid))
-    counts = {pid: int(n) for pid, n in rows.all()}
+    found = {pid: (int(units), int(people)) for pid, units, people in rows.all()}
     for p in props:
-        p._live_investors = counts.get(p.id, 0)  # type: ignore[attr-defined]
+        units, people = found.get(p.id, (0, 0))
+        p._sold_units = units  # type: ignore[attr-defined]
+        p._live_investors = people  # type: ignore[attr-defined]
+
+
+def counted_funding_pct(prop: Property) -> float:
+    """The share of the listing's units sold on the platform, in percent (0-100, unrounded so a
+    new listing reads 0.04% rather than 0). Before attach_live_investors ran, the units no longer
+    on sale stand in for it."""
+    total = prop.total_units or 0
+    if total <= 0:
+        return 0.0
+    sold = getattr(prop, "_sold_units", None)
+    if sold is None:
+        sold = total - (prop.available_units or 0)
+    return max(0.0, min(100.0, sold * 100.0 / total))
+
+
+def shown_funding_pct(prop: Property) -> float:
+    """What a listing shows as funded: the larger of what the admin entered and what the
+    platform counts."""
+    return max(float(prop.entered_funded_pct or 0), counted_funding_pct(prop))
+
+
+def shown_investors(prop: Property) -> int:
+    """What a listing shows as its investors: the larger of what the admin entered and what the
+    platform counts (the running count kept on the row, before attach_live_investors ran)."""
+    counted = getattr(prop, "_live_investors", None)
+    if counted is None:
+        counted = prop.investors_count or 0
+    return max(int(prop.entered_investors or 0), int(counted))
 
 
 async def _owner_names(session: AsyncSession, props: list[Property]) -> dict[uuid.UUID, str | None]:

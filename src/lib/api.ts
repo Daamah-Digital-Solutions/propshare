@@ -498,6 +498,8 @@ export interface PropertySummary {
   total_return: number | null;
   funded_amount: number;
   funding_progress: number;
+  /** What the listing shows as funded (%): the admin's figure or the platform's count, the larger. */
+  funded_pct?: number;
   total_units: number;
   available_units: number;
   investors_count: number;

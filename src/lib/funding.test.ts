@@ -13,14 +13,15 @@ describe("fundingText", () => {
     expect(fundingText(0.004)).toBe("<0.01%");
   });
 
-  it("keeps one decimal under 10% and whole numbers above, rounded like the admin panel", () => {
+  it("keeps two decimals at any size (client 2026-12-03, as on Capimax BRX)", () => {
     expect(fundingText(2)).toBe("2%");
-    expect(fundingText(2.47)).toBe("2.5%");
-    expect(fundingText(45.9)).toBe("46%");
+    expect(fundingText(2.47)).toBe("2.47%");
+    expect(fundingText(45.9)).toBe("45.9%");
+    expect(fundingText(45.374)).toBe("45.37%");
     expect(fundingText(70)).toBe("70%");
     expect(fundingText(10)).toBe("10%");
     expect(fundingText(5.0)).toBe("5%");
-    expect(fundingText(99.99)).toBe("99%"); // never 100% before it is
+    expect(fundingText(99.999)).toBe("99.99%"); // never 100% before it is
     expect(fundingText(100)).toBe("100%");
   });
 
@@ -41,7 +42,13 @@ describe("fundingBar", () => {
 });
 
 describe("fundedPct", () => {
-  it("is the confirmed money over the property value, not cut to two decimals", () => {
+  it("is what the server shows when it says (the admin's figure or the platform's count)", () => {
+    expect(fundedPct({ funded_pct: 35, funded_amount: 100, total_value: 10_000_000 })).toBe(35);
+    expect(fundingText(fundedPct({ funded_pct: 0.04, funded_amount: 0, total_value: 1 }))).toBe("0.04%");
+    expect(fundedPct({ funded_pct: 0, funded_amount: 500, total_value: 1000 })).toBe(0);
+  });
+
+  it("without it (an older server): the confirmed money over the property value", () => {
     expect(fundedPct({ funded_amount: 100, total_value: 10_000_000, funding_progress: 0 })).toBeCloseTo(0.001);
     expect(fundingText(fundedPct({ funded_amount: 100, total_value: 10_000_000, funding_progress: 0 }))).toBe("<0.01%");
     expect(fundingText(fundedPct({ funded_amount: 141, total_value: 470_100, funding_progress: 0.03 }))).toBe("0.03%"); // the admin panel says 0.03

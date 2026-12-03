@@ -10,6 +10,7 @@ import { Slider } from "@/components/ui/slider";
 import { propertyApi } from "@/lib/api";
 import { toMarketplaceProperty } from "@/lib/properties";
 import { marketplaceCountryOptions, matchesCountryFilter } from "@/lib/countries";
+import { LIVE_REFRESH_MS } from "@/lib/funding";
 
 export type OwnershipModel =
   | "ready-income"
@@ -82,6 +83,8 @@ const Marketplace = () => {
   const { data, isLoading } = useQuery({
     queryKey: ["properties", "marketplace"],
     queryFn: () => propertyApi.list({ limit: 200 }),
+    // funding and investors move as people buy: the open page follows without a reload
+    refetchInterval: LIVE_REFRESH_MS,
   });
 
   const combinedProperties = useMemo<Property[]>(

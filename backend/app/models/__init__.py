@@ -160,6 +160,12 @@ class Property(Base):
         Numeric(6, 2), nullable=False, server_default="0"
     )
     investors_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # 0049: funding and investors from outside the platform, entered by the admin (0 = none);
+    # a listing shows the larger of these and what the platform counts
+    entered_funded_pct: Mapped[decimal.Decimal] = mapped_column(
+        Numeric(5, 2), nullable=False, server_default="0"
+    )
+    entered_investors: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     content: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
     total_value: Mapped[decimal.Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     minimum_investment: Mapped[decimal.Decimal] = mapped_column(

@@ -22,6 +22,7 @@ import PropertyGrid from "@/components/marketplace/PropertyGrid";
 import type { OwnershipModel } from "@/pages/Marketplace";
 import { propertyApi } from "@/lib/api";
 import { toMarketplaceProperty } from "@/lib/properties";
+import { LIVE_REFRESH_MS } from "@/lib/funding";
 
 type ModelKey = "installment" | "future" | "option" | "partnership";
 
@@ -228,6 +229,7 @@ const ConstructionModelPage = () => {
   const { data, isLoading } = useQuery({
     queryKey: ["properties", "model", config?.ownershipModel],
     queryFn: () => propertyApi.list({ model: config!.ownershipModel, limit: 50 }),
+    refetchInterval: LIVE_REFRESH_MS,
     enabled: !!config,
   });
   const listings = useMemo(

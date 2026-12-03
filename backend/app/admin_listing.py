@@ -142,6 +142,8 @@ _FIELD_MACRO = """
  <div class="help"><span class="txt">{{ f.help_for(profile) }}</span>{% if f.example and f.kind != 'select' and not f.computed %} <span class="eg">Example: {{ f.example }}</span>{% endif %}</div>
  {% if f.name == 'model' %}<div class="explain" data-explain>{{ model_explain.get(val, '') }}</div>{% if model_locked %}<div class="warn">This listing uses an ownership model that is no longer offered. Investors already hold units, so the model stays as it is.</div>{% endif %}{% endif %}
  {% if f.name in ('total_units', 'minimum_investment', 'total_return') %}<div class="calc" data-calc="{{ f.name }}"></div>{% endif %}
+ {% if f.name == 'entered_funded_pct' and funding_now %}<div class="calc" data-funding-now>Sold on the platform now: {{ funding_now.counted_pct }}. Investors see {{ funding_now.shown_pct }}.</div>{% endif %}
+ {% if f.name == 'entered_investors' and funding_now %}<div class="calc" data-investors-now>Investors on the platform now: {{ funding_now.counted_investors }}. Investors see {{ funding_now.shown_investors }}.</div>{% endif %}
 </div>
 {%- endmacro %}
 
@@ -1045,8 +1047,31 @@ def _core_values(prop: Property) -> dict:
             v = v.isoformat()
         elif f.kind in ("money", "percent") and v is not None:
             v = f"{v:f}".rstrip("0").rstrip(".") if "." in f"{v:f}" else f"{v:f}"
+        if f.name.startswith("entered_") and v in (0, "0", None):
+            v = None  # optional, nothing entered: the box stays blank
         out[f.name] = v
     return out
+
+
+def _pct_text(value: float) -> str:
+    """A funding percentage as the site writes it: up to two decimals, so a new listing reads
+    0.04% rather than 0%."""
+    if value <= 0:
+        return "0%"
+    if value < 0.01:
+        return "<0.01%"
+    return f"{value:.2f}".rstrip("0").rstrip(".") + "%"
+
+
+async def _funding_now(session, prop: Property) -> dict:
+    """What the platform counts for the listing now and what investors see (0049)."""
+    await property_service.attach_live_investors(session, [prop])
+    return {
+        "counted_pct": _pct_text(property_service.counted_funding_pct(prop)),
+        "shown_pct": _pct_text(property_service.shown_funding_pct(prop)),
+        "counted_investors": prop._live_investors,  # type: ignore[attr-defined]
+        "shown_investors": property_service.shown_investors(prop),
+    }
 
 
 def _groups(names: tuple[str, ...]) -> list[tuple[str, list]]:
@@ -1363,6 +1388,7 @@ class ListingEditorView(BaseView):
                 spv_fields=listing_service.fields_in(listing_service.GROUP_SPV),
                 construction_fields=listing_service.fields_in(listing_service.GROUP_CONSTRUCTION),
                 core_values=_core_values(prop),
+                funding_now=await _funding_now(session, prop),
                 images=list(prop.images or []),
                 docs=docs,
                 details=content.get("details") or {},

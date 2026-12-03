@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { assetUrl, propertyApi } from "@/lib/api";
 import { assetValue, cardReturn } from "@/lib/properties";
-import { fundedPct } from "@/lib/funding";
+import { fundedPct, LIVE_REFRESH_MS } from "@/lib/funding";
 import CardSalesStats from "@/components/marketplace/CardSalesStats";
 import { ExitEligibleTag, PhotoShade, PhotoTag } from "@/components/marketplace/PhotoTag";
 
@@ -120,6 +120,7 @@ const FeaturedProperties = () => {
   const { data, isLoading } = useQuery({
     queryKey: ["properties", "featured"],
     queryFn: () => propertyApi.list({ sort: "funded", limit: 4 }),
+    refetchInterval: LIVE_REFRESH_MS,
   });
 
   const properties: Property[] = (data?.items ?? []).map((s) => ({

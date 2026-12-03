@@ -314,7 +314,8 @@ def _card(row: dict) -> dict:
         "expected_yield": row["expected_yield"],
         "capital_appreciation": row["capital_appreciation"],
         "total_return": row["total_return"],
-        "funding_progress": row["funding_progress"],
+        # what the site shows: the admin's figure or the platform's count, the larger (0049)
+        "funding_progress": round(row.get("funded_pct", row["funding_progress"]), 2),
         "available_units": row["available_units"],
         "developer_name": row["developer_name"],
         "developer_slug": row.get("developer_slug"),
@@ -388,6 +389,7 @@ async def _search_properties(session: AsyncSession, ctx: AgentContext, args) -> 
         offset=0,
     )
     names = await property_service._owner_names(session, rows)
+    await property_service.attach_live_investors(session, rows)
     cards = [
         _budget_fit(_card(property_service.serialize_summary(p, names)), a.budget) for p in rows
     ]
@@ -464,6 +466,7 @@ async def _get_property(session: AsyncSession, ctx: AgentContext, args) -> dict:
     a: GetPropertyIn = args
     prop = await property_service.get_public_detail(session, a.id_or_slug)
     names = await property_service._owner_names(session, [prop])
+    await property_service.attach_live_investors(session, [prop])
     card = (await _with_prices(session, [_card(property_service.serialize_summary(prop, names))]))[
         0
     ]
@@ -601,6 +604,7 @@ async def _compare_properties(session: AsyncSession, ctx: AgentContext, args) ->
             status_code=422,
         )
     names = await property_service._owner_names(session, found)
+    await property_service.attach_live_investors(session, found)
     items = []
     for prop in found:
         card = _card(property_service.serialize_summary(prop, names))
