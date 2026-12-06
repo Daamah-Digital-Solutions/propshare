@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.services import distribution_service
+from app.tests.history import move_history_back
 
 PW = "Passw0rd!23"
 
@@ -438,6 +439,7 @@ async def test_mgmt_fee_charged_on_lp_acquired_units(client, db, asession):
     assert (await _fund(client, tl, req, 8)).status_code == 200
     # seller now holds 12, LP holds 8 (LP row stamped platform 1%)
 
+    move_history_back(db)  # the holdings below date from before the period ended
     # rental distribution over a full year: each owner charged 1% on their HELD units.
     await distribution_service.run_distribution(
         asession,

@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.services import broker_service, distribution_service
+from app.tests.history import move_history_back
 
 PW = "Passw0rd!23"
 _P_START = dt.date(2025, 1, 1)
@@ -280,6 +281,7 @@ async def test_accrual_on_each_purchase_and_none_on_distributions(client, db, as
             json={"property_id": pid, "amount": 1000, "method": "wallet"},
             headers=_hdr(ctoken, "auto"),
         )
+    move_history_back(db)  # bought before the period ended
     await _run_rental(asession, pid, period_key="2025-Q1")
     await _run_rental(asession, pid, period_key="2025-Q2")
 
@@ -410,6 +412,7 @@ async def test_generic_referral_path_no_commission(client, db, asession):
         json={"property_id": pid, "amount": 1000, "method": "wallet"},
         headers=_hdr(ctoken, "auto"),
     )
+    move_history_back(db)  # bought before the period ended
     await _run_rental(asession, pid, period_key="2025")
     assert db("SELECT COUNT(*) FROM broker_referrals WHERE client_id=:c", c=cuid)[0][0] == 0
     assert db("SELECT COUNT(*) FROM broker_commissions WHERE client_id=:c", c=cuid)[0][0] == 0
@@ -505,6 +508,7 @@ async def test_no_deadlock_concurrent_shared_broker(client, db, _test_db):
             )
             await s.commit()
 
+    move_history_back(db)  # held before the period ended
     try:
         await asyncio.gather(run(p1, "C1"), run(p2, "C2"))
     finally:

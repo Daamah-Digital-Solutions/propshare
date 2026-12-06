@@ -274,6 +274,9 @@ async def test_pre_handover_units_are_reserved(client, db, asession):
 async def test_yield_excluded_pre_handover_then_included(client, db, asession):
     from app.services.distribution_service import _ownership
 
+    def later():  # a period ending after everything so far
+        return dt.datetime.now(dt.UTC) + dt.timedelta(days=1)
+
     tok, uid = await _user(client, db, "in-yield@x.com")
     _kyc_verify(db, uid)
     _set_balance(db, uid, 100000)
@@ -281,8 +284,9 @@ async def test_yield_excluded_pre_handover_then_included(client, db, asession):
     plan = (await _create(client, tok, pid, amount=1200, duration=12)).json()
 
     # mid-plan: 3 units on the ledger but ALL under an active plan -> excluded from yield
-    owners = await _ownership(asession, uuid.UUID(pid))
+    owners = await _ownership(asession, uuid.UUID(pid), later())
     assert all(str(u) != uid for u, _ in owners)
+    mid_plan = dt.datetime.now(dt.UTC)
 
     # complete the plan
     for p in plan["payments"]:
@@ -290,8 +294,10 @@ async def test_yield_excluded_pre_handover_then_included(client, db, asession):
             await client.post(
                 f"/api/v1/installments/payments/{p['id']}/pay", headers={**_h(tok), **_idem()}
             )
-    owners_after = await _ownership(asession, uuid.UUID(pid))
+    owners_after = await _ownership(asession, uuid.UUID(pid), later())
     assert (uuid.UUID(uid), 12) in owners_after  # now yield-eligible at handover
+    # a period that ended while the plan was still running earns nothing on its units
+    assert all(str(u) != uid for u, _ in await _ownership(asession, uuid.UUID(pid), mid_plan))
 
 
 # --- cron: due charge, missed=overdue (grace), retry, reminder-once --------- #

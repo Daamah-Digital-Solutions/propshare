@@ -100,7 +100,7 @@ _PAGE = _env.from_string(
 <div class="scroll"><table><tr><th>Investor</th><th class="num">Units</th><th class="num">Share</th><th class="num">Management fee</th><th class="num">To their wallet</th></tr>
 {% for line in lines %}<tr><td>{{ line.name }}<div class="muted">{{ line.email }}</div></td><td class="num">{{ '{:,}'.format(line.units) }}</td><td class="num">${{ '{:,.2f}'.format(line.gross) }}</td><td class="num">${{ '{:,.2f}'.format(line.fee) }}</td><td class="num"><b>${{ '{:,.2f}'.format(line.net) }}</b></td></tr>{% endfor %}
 </table></div>
-<p class="help">Units bought on an installment plan that is still running earn no return until the plan is paid in full, so they are not counted here.</p>
+<p class="help">The return goes to the investors who held the units at the end of {{ f.period_end }} (UTC): someone who sold since is still paid for the period, someone who bought after it is not. Units bought on an installment plan that was still running then earn no return until the plan is paid in full, so they are not counted here.</p>
 <form method="post" style="margin-top:12px">
 {% for k in ('property_id','kind','period_key','period_start','period_end') %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endfor %}
 <input type="hidden" name="basis" value="amount"><input type="hidden" name="gross_pool" value="{{ preview.gross }}">

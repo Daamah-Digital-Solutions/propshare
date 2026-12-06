@@ -14,6 +14,12 @@ atomic transaction:
   * **Atomic**: lock order property → wallet, wallets locked in sorted user_id order,
     ownership frozen via FOR UPDATE on the property; any failure rolls the run back
     whole (no partial credits).
+  * **Holders at the period end**: a period's return belongs to the people who held the units
+    at the end of its last day (UTC), read back from the append-only ledger, not to whoever
+    holds them on the day staff run it. An investor who sold after the period still gets it; one
+    who bought after does not. Units of an installment plan still running at that moment earn
+    nothing, counted for the person who held the plan then.
+  * **Traceable**: each investor's line keeps the wallet entry that paid it.
   * **Family** (record-only): a group owner's net is split among members by
     allocated_units (Hamilton, exact) into family_return_allocations; the money still
     lands in the owner's wallet.
@@ -32,14 +38,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.audit import write_audit
 from app.core.errors import AppError
 from app.models import (
+    AuditLog,
     Distribution,
     DistributionItem,
     FamilyGroup,
     FamilyMember,
     FamilyReturnAllocation,
     FamilyTransfer,
+    InstallmentPayment,
     InstallmentPlan,
     Property,
+    SecondaryTrade,
+    Transaction,
 )
 from app.models.base import TransactionType
 from app.models.investments import OwnershipLedger
@@ -88,30 +98,119 @@ def hamilton(pool_cents: int, weights: list[tuple[Hashable, int]]) -> dict[Hasha
     return floors
 
 
-async def _ownership(session: AsyncSession, property_id: uuid.UUID) -> list[tuple[uuid.UUID, int]]:
-    """Rental-yield-eligible units per user from the append-only ownership ledger (units > 0).
+def record_cutoff(period_end: dt.date) -> dt.datetime:
+    """The moment a period's holders are read at: the end of its last day, UTC (the start of
+    the next day). The same day boundary as the investor statements (``statement_service``)."""
+    return dt.datetime.combine(period_end + dt.timedelta(days=1), dt.time.min, tzinfo=dt.UTC)
 
-    Group 6: units vested under an ACTIVE (pre-handover) installment plan are EXCLUDED — a
-    partially-vested installment holder earns NO rental yield until the final payment
-    (handover), at which point the plan is 'completed' and its units become yield-eligible.
-    """
+
+async def _holder_at(
+    session: AsyncSession, plans: list[InstallmentPlan], cutoff: dt.datetime
+) -> dict[uuid.UUID, uuid.UUID]:
+    """Who held each plan at ``cutoff``. A plan changes hands as a whole through a resale of the
+    position (a ``secondary_trades`` row naming the plan and its seller) or a hand-over to a
+    liquidity provider or a transfer recipient (the ``installment.plan.handed_over`` audit entry
+    naming who it came from). The first of these after the cutoff names who held it then;
+    without one, the plan's holder today held it then too."""
+    ids = [p.id for p in plans]
+    changes: dict[uuid.UUID, tuple[dt.datetime, uuid.UUID]] = {}
+
+    def keep(plan_id: uuid.UUID, at: dt.datetime, from_id: uuid.UUID) -> None:
+        if plan_id not in changes or at < changes[plan_id][0]:
+            changes[plan_id] = (at, from_id)
+
+    if ids:
+        trades = await session.execute(
+            select(
+                SecondaryTrade.plan_id, SecondaryTrade.created_at, SecondaryTrade.seller_id
+            ).where(SecondaryTrade.plan_id.in_(ids), SecondaryTrade.created_at >= cutoff)
+        )
+        for plan_id, at, seller in trades.all():
+            keep(plan_id, at, seller)
+        handovers = await session.execute(
+            select(AuditLog.entity_id, AuditLog.created_at, AuditLog.after).where(
+                AuditLog.action == "installment.plan.handed_over",
+                AuditLog.entity_id.in_([str(i) for i in ids]),
+                AuditLog.created_at >= cutoff,
+            )
+        )
+        for entity_id, at, after in handovers.all():
+            from_id = (after or {}).get("from_user_id")
+            if from_id:
+                keep(uuid.UUID(entity_id), at, uuid.UUID(from_id))
+    return {p.id: changes[p.id][1] if p.id in changes else p.investor_id for p in plans}
+
+
+async def _running_plan_units(
+    session: AsyncSession, property_id: uuid.UUID, cutoff: dt.datetime
+) -> dict[uuid.UUID, int]:
+    """Units vested by ``cutoff`` under installment plans still running at ``cutoff``, by the
+    person who held each plan then (Group 6: such units earn nothing until the plan is paid in
+    full). A plan's vested units are its payments paid by then; a part of a plan taken out after
+    the cutoff was still inside the plan it came from, so it counts for that plan's holder."""
+    plans = (
+        (
+            await session.execute(
+                select(InstallmentPlan).where(
+                    InstallmentPlan.property_id == property_id,
+                    InstallmentPlan.status.in_(("active", "completed")),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    running = [p for p in plans if p.completed_at is None or p.completed_at >= cutoff]
+    if not running:
+        return {}
+    vested = dict(
+        (
+            await session.execute(
+                select(InstallmentPayment.plan_id, func.sum(InstallmentPayment.vest_units))
+                .where(
+                    InstallmentPayment.plan_id.in_([p.id for p in running]),
+                    InstallmentPayment.status == "paid",
+                    InstallmentPayment.paid_at < cutoff,
+                )
+                .group_by(InstallmentPayment.plan_id)
+            )
+        ).all()
+    )
+    by_id = {p.id: p for p in plans}
+
+    def existing_then(plan: InstallmentPlan) -> InstallmentPlan:
+        while plan.created_at >= cutoff and plan.parent_plan_id in by_id:
+            plan = by_id[plan.parent_plan_id]
+        return plan
+
+    owner_plan = {p.id: existing_then(p) for p in running}
+    holders = await _holder_at(
+        session, list({p.id: p for p in owner_plan.values()}.values()), cutoff
+    )
+    out: dict[uuid.UUID, int] = {}
+    for plan_id, units in vested.items():
+        holder = holders[owner_plan[plan_id].id]
+        out[holder] = out.get(holder, 0) + int(units or 0)
+    return out
+
+
+async def _ownership(
+    session: AsyncSession, property_id: uuid.UUID, cutoff: dt.datetime
+) -> list[tuple[uuid.UUID, int]]:
+    """Rental-yield-eligible units per user at ``cutoff`` (the end of the period), from the
+    append-only ownership ledger (units > 0): every ledger row written before the cutoff, less
+    the units vested under an installment plan still running then (Group 6: a partially-vested
+    installment holder earns NO yield until the final payment, the handover)."""
     res = await session.execute(
         select(OwnershipLedger.user_id, func.coalesce(func.sum(OwnershipLedger.units), 0))
-        .where(OwnershipLedger.property_id == property_id)
+        .where(OwnershipLedger.property_id == property_id, OwnershipLedger.created_at < cutoff)
         .group_by(OwnershipLedger.user_id)
     )
     ledger = {uid: int(units) for uid, units in res.all()}
 
-    pre_handover = await session.execute(
-        select(
-            InstallmentPlan.investor_id, func.coalesce(func.sum(InstallmentPlan.vested_units), 0)
-        )
-        .where(InstallmentPlan.property_id == property_id, InstallmentPlan.status == "active")
-        .group_by(InstallmentPlan.investor_id)
-    )
-    for uid, vested in pre_handover.all():
+    for uid, vested in (await _running_plan_units(session, property_id, cutoff)).items():
         if uid in ledger:
-            ledger[uid] -= int(vested)
+            ledger[uid] -= vested
 
     rows = [(uid, units) for uid, units in ledger.items() if units > 0]
     rows.sort(key=lambda r: str(r[0]))  # deterministic + sorted lock order
@@ -119,7 +218,7 @@ async def _ownership(session: AsyncSession, property_id: uuid.UUID) -> list[tupl
 
 
 async def _fee_base_per_user(
-    session: AsyncSession, property_id: uuid.UUID
+    session: AsyncSession, property_id: uuid.UUID, cutoff: dt.datetime
 ) -> dict[uuid.UUID, decimal.Decimal]:
     """Annual management-fee base per owner, derived from the **ownership ledger** using
     the **per-row fee_rate stamped at acquisition** (Decision 2). Each acquisition row
@@ -132,6 +231,7 @@ async def _fee_base_per_user(
     the consented liability is reduced **proportionally** to units still held:
     ``fee_base = Σ(acquisition rows) × (net_units_held / total_units_acquired)``.
     A row with NULL fee_rate (legacy/unbackfillable) contributes 0 — no guessed fee.
+    Read at ``cutoff``, the period end, like the units it is charged on.
     """
     res = await session.execute(
         select(
@@ -139,7 +239,7 @@ async def _fee_base_per_user(
             OwnershipLedger.units,
             OwnershipLedger.unit_price,
             OwnershipLedger.fee_rate,
-        ).where(OwnershipLedger.property_id == property_id)
+        ).where(OwnershipLedger.property_id == property_id, OwnershipLedger.created_at < cutoff)
     )
     acc: dict[uuid.UUID, dict[str, decimal.Decimal]] = {}
     for uid, units, price, rate in res.all():
@@ -202,7 +302,7 @@ async def pool_from_yield(
     prop = await session.get(Property, property_id)
     if prop is None:
         raise AppError("NOT_FOUND", "Property not found", status_code=404)
-    units = sum(u for _uid, u in await _ownership(session, property_id))
+    units = sum(u for _uid, u in await _ownership(session, property_id, record_cutoff(period_end)))
     if not units:
         raise AppError("NO_OWNERS", "No confirmed unit owners to distribute to.", status_code=422)
     days = period_days(period_start, period_end)
@@ -234,13 +334,20 @@ async def _split(
     """Each owner's ``(user_id, units, gross, fee, net)``, sorted by user_id: the gross pool
     pro rata to the yield-eligible units (exact to the cent), less the rental management fee
     at each owner's stamped rate for the period's fraction of a year, never more than the
-    gross. The ONE computation behind a run and its preview."""
-    owners = await _ownership(session, property_id)
+    gross. The owners are those at the end of the period (``record_cutoff``). The ONE
+    computation behind a run and its preview."""
+    cutoff = record_cutoff(period_end)
+    owners = await _ownership(session, property_id, cutoff)
     if not owners:
-        raise AppError("NO_OWNERS", "No confirmed unit owners to distribute to.", status_code=422)
+        raise AppError(
+            "NO_OWNERS",
+            f"No confirmed unit owners to distribute to: nobody held units at the end of "
+            f"{period_end.isoformat()}.",
+            status_code=422,
+        )
     gross_cents = hamilton(_to_cents(gross_pool), [(uid, units) for uid, units in owners])
     period_fraction = decimal.Decimal(period_days(period_start, period_end)) / decimal.Decimal(365)
-    fee_base = await _fee_base_per_user(session, property_id) if kind == "rental" else {}
+    fee_base = await _fee_base_per_user(session, property_id, cutoff) if kind == "rental" else {}
     lines = []
     for uid, units in owners:  # sorted by user_id -> deterministic wallet lock order
         gross = _from_cents(gross_cents[uid])
@@ -360,7 +467,6 @@ async def run_distribution(
     await wallet_service.lock_wallets(session, [uid for uid, _u in owners])
 
     for uid, units, gross, fee, net in lines:  # sorted by user_id -> wallet lock order
-
         txn_id: uuid.UUID | None = None
         if net > 0:
             wallet = await wallet_service.credit(
@@ -372,6 +478,14 @@ async def run_distribution(
                 description=f"Return — {prop.title} ({period_key})",
             )
             wallet.total_returns = wallet.total_returns + net
+            # the wallet entry that paid this line (one per investor per distribution)
+            txn_id = await session.scalar(
+                select(Transaction.id).where(
+                    Transaction.reference_id == distribution.id,
+                    Transaction.user_id == uid,
+                    Transaction.type == TransactionType.return_,
+                )
+            )
 
         item = DistributionItem(
             distribution_id=distribution.id,

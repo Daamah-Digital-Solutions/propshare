@@ -16,6 +16,7 @@ import pytest
 
 from app.services import wallet_service
 from app.services.distribution_service import hamilton
+from app.tests.history import move_history_back
 
 PW = "Passw0rd!23"
 
@@ -102,7 +103,8 @@ async def _invest(client, token, pid, amount):
     )
 
 
-async def _run(client, admin_tok, pid, *, kind, period_key, start, end, pool):
+async def _run(db, client, admin_tok, pid, *, kind, period_key, start, end, pool):
+    move_history_back(db)  # the units were bought before the period ended
     return await client.post(
         f"/api/v1/admin/properties/{pid}/distributions",
         json={
@@ -139,6 +141,7 @@ async def test_pro_rata_sums_to_pool_exactly(client, db):
 
     # appreciation kind -> no management fee, isolates pro-rata rounding
     r = await _run(
+        db,
         client,
         admin,
         pid,
@@ -175,6 +178,7 @@ async def test_management_fee_withheld_from_rental(client, db):
 
     # full-year period -> fraction 1.0; mgmt rate snapshot 1.0% -> fee = 1000*1% = 10
     r = await _run(
+        db,
         client,
         admin,
         pid,
@@ -214,6 +218,7 @@ async def test_appreciation_kind_has_no_management_fee(client, db):
     _fund(db, _uid(db, "ap@d.com"), 2000)
     await _invest(client, t, pid, 1000)
     r = await _run(
+        db,
         client,
         admin,
         pid,
@@ -238,6 +243,7 @@ async def test_rerun_same_period_is_refused_no_double_pay(client, db):
     await _invest(client, t, pid, 1000)
 
     first = await _run(
+        db,
         client,
         admin,
         pid,
@@ -250,6 +256,7 @@ async def test_rerun_same_period_is_refused_no_double_pay(client, db):
     assert first.status_code == 200
     bal_after = _bal(db, uid)
     second = await _run(
+        db,
         client,
         admin,
         pid,
@@ -292,6 +299,7 @@ async def test_atomic_rollback_on_partial_failure(client, db, monkeypatch):
 
     monkeypatch.setattr(wallet_service, "credit", flaky)
     r = await _run(
+        db,
         client,
         admin,
         pid,
@@ -352,6 +360,7 @@ async def test_family_allocation_records_split_exactly(client, db):
         )
 
     r = await _run(
+        db,
         client,
         admin,
         pid,
@@ -396,6 +405,7 @@ async def test_distribution_requires_admin(client, db):
     # authenticated but not admin
     inv = await _verified(client, db, "noadmin@d.com")
     r1 = await _run(
+        db,
         client,
         inv,
         pid,
@@ -413,6 +423,7 @@ async def test_distribution_no_owners_rejected(client, db):
     admin = await _admin(client, db, "a7@d.com")
     pid = _seed_property(db)  # no investments
     r = await _run(
+        db,
         client,
         admin,
         pid,
@@ -433,6 +444,7 @@ async def test_my_returns_endpoint(client, db):
     _fund(db, _uid(db, "ret@d.com"), 2000)
     await _invest(client, t, pid, 1000)
     await _run(
+        db,
         client,
         admin,
         pid,
@@ -481,6 +493,8 @@ async def test_admin_page_previews_then_pays_exactly_what_it_showed(client, db):
         db("UPDATE users SET full_name=:n WHERE email=:e", n=e.split("@")[0].upper(), e=e)
         _fund(db, _uid(db, e), 2000)
         assert (await _invest(client, t, pid, amount)).status_code == 200
+
+    move_history_back(db)  # bought before the period ended
 
     # the page is staff's alone, and the old raw create form now sends here
     anon = await client.get("/admin/distribution/new", follow_redirects=False)
@@ -549,6 +563,7 @@ async def test_admin_page_prices_a_yearly_yield(client, db):
         t = await _verified(client, db, e)
         _fund(db, _uid(db, e), 2000)
         assert (await _invest(client, t, pid, amount)).status_code == 200
+    move_history_back(db)  # bought before the period ended
     await _panel(client, db, "ydadmin@d.com")
 
     # 8% a year on 13 units x $100 = $1,300 for the whole of 2025 (365 days): $104

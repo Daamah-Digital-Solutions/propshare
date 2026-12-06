@@ -20,6 +20,7 @@ import uuid
 import pytest
 
 from app.services import distribution_service
+from app.tests.history import move_history_back
 
 PW = "Passw0rd!23"
 
@@ -423,6 +424,7 @@ async def test_distribution_after_sale_pays_new_owner(client, db, asession):
     # seller now holds 12, buyer holds 8
     assert _holding(db, sid, pid) == 12 and _holding(db, bid, pid) == 8
 
+    move_history_back(db)  # the holdings below date from before the period ended
     # appreciation distribution (no management fee) of 2000 -> 100/unit
     await distribution_service.run_distribution(
         asession,
