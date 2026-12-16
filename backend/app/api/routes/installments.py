@@ -115,6 +115,19 @@ async def pay_installment(
     )
 
 
+@router.post("/{plan_id}/payoff", response_model=InstallmentPlanOut)
+async def pay_off_plan(
+    plan_id: uuid.UUID, request: Request, session: SessionDep, principal: KycVerifiedDep
+):
+    """Pay every installment still unpaid on a running plan at once, from the wallet."""
+    return await installment_service.pay_off_plan(
+        session,
+        investor_id=principal.user_id,
+        plan_id=plan_id,
+        idempotency_key=_idem(request),
+    )
+
+
 @router.get("/{plan_id}/schedule.pdf")
 async def schedule_pdf(
     plan_id: uuid.UUID, session: SessionDep, principal: PrincipalDep, lang: DocLang = None

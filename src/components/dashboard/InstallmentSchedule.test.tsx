@@ -12,6 +12,7 @@ import { InstallmentSchedule } from "./InstallmentSchedule";
 
 const listMock = vi.fn();
 const payMock = vi.fn();
+const payOffMock = vi.fn();
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
@@ -21,6 +22,7 @@ vi.mock("@/lib/api", async () => {
       list: (...a: unknown[]) => listMock(...a),
       createPlan: vi.fn(),
       pay: (...a: unknown[]) => payMock(...a),
+      payOff: (...a: unknown[]) => payOffMock(...a),
       downloadSchedule: vi.fn(),
     },
     walletApi: {
@@ -99,6 +101,83 @@ describe("InstallmentSchedule (real API)", () => {
     expect(await screen.findByText("Downtown Tower")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("url").textContent).toBe("/dashboard?tab=installments"));
     expect(screen.queryByTestId("assistant-installment-banner")).toBeNull();
+  });
+});
+
+// client, 2026-12-16: pay the next installment or the whole plan, from the card itself (the
+// schedule table scrolls sideways on a phone, so its per-row button is not the only way in)
+describe("InstallmentSchedule: pay next, or pay off the plan", () => {
+  const TWO_LEFT = {
+    ...PLAN,
+    payments: [
+      ...PLAN.payments,
+      { ...PLAN.payments[1], id: "pay2", seq: 2, due_date: "2026-08-01" },
+    ],
+  };
+  beforeEach(() => {
+    listMock.mockReset();
+    payMock.mockReset();
+    payOffMock.mockReset();
+  });
+
+  it("shows both buttons on the card, without opening the schedule", async () => {
+    listMock.mockResolvedValue([TWO_LEFT]);
+    wrap(<InstallmentSchedule />);
+    const actions = await screen.findByTestId("plan-pay-actions");
+    expect(within(actions).getByRole("button", { name: /Pay next installment\s*\$85\.09/ })).toBeInTheDocument();
+    expect(within(actions).getByRole("button", { name: /Pay off the plan\s*\$170\.18/ })).toBeInTheDocument();
+    expect(screen.queryByText("Down payment")).toBeNull(); // the schedule is still closed
+  });
+
+  it("pays the next installment through the same confirmation", async () => {
+    listMock.mockResolvedValue([TWO_LEFT]);
+    payMock.mockResolvedValue(TWO_LEFT);
+    wrap(<InstallmentSchedule />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pay next installment/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Pay \$85\.09 from wallet/ }));
+    await waitFor(() => expect(payMock).toHaveBeenCalledWith("pay1"));
+  });
+
+  it("pays off the plan only after the confirmation, for the whole remainder", async () => {
+    listMock.mockResolvedValue([TWO_LEFT]);
+    payOffMock.mockResolvedValue({ ...TWO_LEFT, status: "completed" });
+    wrap(<InstallmentSchedule />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pay off the plan/ }));
+    const dialog = await screen.findByTestId("payoff-dialog");
+    expect(dialog).toHaveTextContent(/all 2 remaining installments for Downtown Tower/);
+    expect(dialog).toHaveTextContent("$163.64"); // base
+    expect(dialog).toHaveTextContent("$6.54"); // fees
+    expect(dialog).toHaveTextContent("All 12 units fully vested");
+    expect(payOffMock).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Pay \$170\.18 from wallet/ }));
+    await waitFor(() => expect(payOffMock).toHaveBeenCalledWith("pl1"));
+  });
+
+  it("will not pay off from a wallet that is short, and says where to add funds", async () => {
+    const big = {
+      ...TWO_LEFT,
+      payments: TWO_LEFT.payments.map((p) =>
+        p.seq > 0 ? { ...p, base_amount: "400.00", fee_amount: "16.00", total_amount: "416.00" } : p,
+      ),
+    };
+    listMock.mockResolvedValue([big]); // $832 owed, $500 in the wallet
+    wrap(<InstallmentSchedule />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pay off the plan/ }));
+    const dialog = await screen.findByTestId("payoff-dialog");
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: /Pay \$832 from wallet/ })).toBeDisabled(),
+    );
+    expect(within(dialog).getByRole("link", { name: "Add funds" })).toHaveAttribute(
+      "href",
+      "/dashboard?tab=wallet",
+    );
+  });
+
+  it("offers no pay-off when only one installment is left", async () => {
+    listMock.mockResolvedValue([PLAN]);
+    wrap(<InstallmentSchedule />);
+    expect(await screen.findByRole("button", { name: /Pay next installment/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Pay off the plan/ })).toBeNull();
   });
 });
 

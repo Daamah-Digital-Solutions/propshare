@@ -539,3 +539,88 @@ async def test_property_detail_exposes_installment_fee(client, db):
     pid = _seed_property(db)
     detail = (await client.get(f"/api/v1/properties/{pid}")).json()
     assert "installment_fee" in detail["fees"]
+
+
+# --- pay off: every unpaid installment at once (client, 2026-12-16; BRX parity) ---------- #
+async def test_pay_off_settles_every_unpaid_installment_and_completes(client, db):
+    tok, uid = await _user(client, db, "in-payoff@x.com")
+    _kyc_verify(db, uid)
+    _set_balance(db, uid, 100000)
+    pid = _seed_property(db)
+    plan = (await _create(client, tok, pid, amount=1200, duration=12)).json()
+    # one paid the usual way first, so the pay-off takes only what is left
+    first = next(p for p in plan["payments"] if p["status"] != "paid")
+    r = await client.post(
+        f"/api/v1/installments/payments/{first['id']}/pay", headers={**_h(tok), **_idem()}
+    )
+    assert r.status_code == 200, r.text
+    left = [p for p in r.json()["payments"] if p["status"] != "paid"]
+    owed = sum(float(p["total_amount"]) for p in left)
+    before = _balance(db, uid)
+
+    r = await client.post(
+        f"/api/v1/installments/{plan['id']}/payoff", headers={**_h(tok), **_idem()}
+    )
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert done["status"] == "completed"
+    assert all(p["status"] == "paid" for p in done["payments"])
+    assert done["vested_units"] == 12
+    assert round(before - _balance(db, uid), 2) == round(owed, 2)
+    assert _net(db, uid, pid) == 12
+    assert _total_invested(db, uid) == 1200.0
+    assert _available(db, pid) + _total_ledger(db, pid) + _plan_unvested(db, pid) == 100
+    # one receipt for the pay-off, not one per installment
+    assert db(
+        "SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title='Installment plan paid off'",
+        u=uid,
+    )[0][0] == 1
+    assert db(
+        "SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title='Installment paid'", u=uid
+    )[0][0] == 2  # the down payment and the one paid by hand
+    assert db(
+        "SELECT COUNT(*) FROM audit_log WHERE action='installment.plan.paid_off' AND entity_id=:p",
+        p=plan["id"],
+    )[0][0] == 1
+
+    # again: nothing left, nothing charged
+    after = _balance(db, uid)
+    again = await client.post(
+        f"/api/v1/installments/{plan['id']}/payoff", headers={**_h(tok), **_idem()}
+    )
+    assert again.status_code == 200 and again.json()["status"] == "completed"
+    assert _balance(db, uid) == after
+
+
+async def test_pay_off_short_wallet_charges_nothing(client, db):
+    tok, uid = await _user(client, db, "in-payoff-short@x.com")
+    _kyc_verify(db, uid)
+    _set_balance(db, uid, 100000)
+    pid = _seed_property(db)
+    plan = (await _create(client, tok, pid, amount=1200, duration=12)).json()
+    _set_balance(db, uid, 500)  # far less than the 936 still owed
+    r = await client.post(
+        f"/api/v1/installments/{plan['id']}/payoff", headers={**_h(tok), **_idem()}
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "INSUFFICIENT_FUNDS"
+    assert _balance(db, uid) == 500
+    assert _net(db, uid, pid) == 3  # only the down payment's units
+    plans = (await client.get("/api/v1/installments", headers=_h(tok))).json()
+    assert plans[0]["status"] == "active"
+    assert sum(1 for p in plans[0]["payments"] if p["status"] == "paid") == 1
+
+
+async def test_pay_off_is_owner_scoped(client, db):
+    a_tok, a_id = await _user(client, db, "in-payoff-a@x.com")
+    b_tok, b_id = await _user(client, db, "in-payoff-b@x.com")
+    _kyc_verify(db, a_id)
+    _kyc_verify(db, b_id)
+    _set_balance(db, a_id, 100000)
+    _set_balance(db, b_id, 100000)
+    pid = _seed_property(db)
+    plan = (await _create(client, a_tok, pid, amount=1200, duration=12)).json()
+    r = await client.post(
+        f"/api/v1/installments/{plan['id']}/payoff", headers={**_h(b_tok), **_idem()}
+    )
+    assert r.status_code == 404
+    assert _balance(db, b_id) == 100000

@@ -1078,6 +1078,7 @@ async def _charge_payment(
     payment: InstallmentPayment,
     idempotency_key: str,
     funded_by: str | None = None,
+    notify: bool = True,
 ) -> None:
     """Debit the wallet (base + fee) and VEST the payment's units. Caller holds the property
     lock. Raises INSUFFICIENT_FUNDS BEFORE any write (the wallet check precedes the ledger
@@ -1085,7 +1086,9 @@ async def _charge_payment(
 
     ``funded_by`` (card | crypto | pronova | sukuk): the payment was made outside the wallet —
     a down-payment checkout or a Nova Sukuk certificate — so nothing is debited; everything
-    else (vesting, funding, cost basis, receipt) is the same."""
+    else (vesting, funding, cost basis, receipt) is the same.
+
+    ``notify=False``: no receipt for this one payment (a pay-off sends one receipt for all)."""
     if payment.status == "paid":
         return  # idempotent
 
@@ -1219,14 +1222,15 @@ async def _charge_payment(
             f"{plan.vested_units} of {plan.units_total} units are now vested."
         )
         notif_title = "Installment paid"
-    await notification_service.notify(
-        session,
-        user_id=plan.investor_id,
-        type="installment",
-        title=notif_title,
-        message=notif_msg,
-        email_category="investment_updates",
-    )
+    if notify:
+        await notification_service.notify(
+            session,
+            user_id=plan.investor_id,
+            type="installment",
+            title=notif_title,
+            message=notif_msg,
+            email_category="investment_updates",
+        )
 
     await write_audit(
         session,
@@ -1578,6 +1582,75 @@ async def pay_installment(
     ).scalar_one()
     await _charge_payment(
         session, plan=plan, prop=prop, payment=payment, idempotency_key=idempotency_key
+    )
+    return await _plan_dict(session, plan)
+
+
+async def pay_off_plan(
+    session: AsyncSession, *, investor_id: uuid.UUID, plan_id: uuid.UUID, idempotency_key: str
+) -> dict:
+    """Pay off a running plan: every installment still unpaid, at once, from the wallet.
+
+    The same settle path as paying them one by one (``_charge_payment``, in schedule order), so
+    each payment vests its units, books its funding and its broker commission, and the last one
+    completes the plan (handover). All or nothing: the wallet must hold the whole remainder
+    (base + fee of every unpaid installment) or nothing is charged. One receipt for all of
+    them. Paying it twice is harmless: a plan with nothing left to pay is returned as it is."""
+    plan, rows = await _lock_plan_rows(session, plan_id)
+    if plan is None or plan.investor_id != investor_id:
+        raise AppError("NOT_FOUND", "Installment plan not found", status_code=404)
+    unpaid = [p for p in rows if p.status != "paid" and p.seq > 0]
+    if not unpaid:
+        return await _plan_dict(session, plan)
+    if plan.status != "active":
+        raise AppError("INVALID_STATE", "This plan is not active.", status_code=409)
+
+    prop = await _lock_property(session, plan.property_id)
+    # A clear answer before anything is charged. Not a lock: the wallets are locked by the
+    # charges below in the global order, and a debit that comes up short there still raises
+    # INSUFFICIENT_FUNDS, which rolls back every payment of this request.
+    total = sum((p.total_amount for p in unpaid), decimal.Decimal("0"))
+    balance = await session.scalar(select(Wallet.balance).where(Wallet.user_id == investor_id))
+    if balance is None or balance < total:
+        raise AppError(
+            "INSUFFICIENT_FUNDS",
+            f"Paying off this plan takes ${total} and your wallet holds ${balance or 0}.",
+            status_code=422,
+        )
+
+    for payment in unpaid:  # schedule order (the rows are read by seq)
+        await _charge_payment(
+            session,
+            plan=plan,
+            prop=prop,
+            payment=payment,
+            idempotency_key=f"{idempotency_key}:{payment.seq}",
+            notify=False,
+        )
+
+    await notification_service.notify(
+        session,
+        user_id=plan.investor_id,
+        type="installment",
+        title="Installment plan paid off",
+        message=(
+            f"You paid off your plan for {prop.title} from your wallet: ${total} for the "
+            f"{len(unpaid)} remaining installment(s). All {plan.units_total} units are now "
+            "fully vested — the plan is complete."
+        ),
+        email_category="investment_updates",
+    )
+    await write_audit(
+        session,
+        action="installment.plan.paid_off",
+        entity_type="installment_plan",
+        entity_id=str(plan.id),
+        actor_id=investor_id,
+        after={
+            "payments": len(unpaid),
+            "total": str(total),
+            "plan_status": plan.status,
+        },
     )
     return await _plan_dict(session, plan)
 

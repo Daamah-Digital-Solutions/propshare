@@ -158,6 +158,8 @@ function PlanCard({
   // is a REAL wallet debit, so we confirm the amount + source before it goes through.
   const [confirming, setConfirming] = useState<InstallmentPayment | null>(null);
   const [prepared, setPrepared] = useState(false);
+  // Pay off: every installment still unpaid, at once, from the wallet.
+  const [payingOff, setPayingOff] = useState(false);
   useEffect(() => {
     const payment = prepareId ? plan.payments.find((p) => p.id === prepareId) : undefined;
     if (!payment) return;
@@ -199,6 +201,42 @@ function PlanCard({
       });
     },
   });
+
+  const payOffMutation = useMutation({
+    mutationFn: () => installmentsApi.payOff(plan.id),
+    onSuccess: () => {
+      setPayingOff(false);
+      queryClient.invalidateQueries({ queryKey: ["installments"] });
+      queryClient.invalidateQueries({ queryKey: ["wallet"] });
+      queryClient.invalidateQueries({ queryKey: ["portfolio"] });
+      toast.success("Plan paid off", { description: "All your units are now fully vested." });
+    },
+    onError: (err: unknown) => {
+      const code = err instanceof ApiError ? err.code : undefined;
+      toast.error("Could not pay off the plan", {
+        description:
+          code === "INSUFFICIENT_FUNDS"
+            ? "Your wallet balance is too low. Add funds and try again."
+            : err instanceof Error
+              ? err.message
+              : "Please try again.",
+      });
+    },
+  });
+
+  // What can still be paid here: the installments of a running plan (never its down payment,
+  // which starts the plan), in schedule order.
+  const unpaidRows =
+    plan.status === "active"
+      ? plan.payments.filter((p) => p.status !== "paid" && p.seq > 0).sort((a, b) => a.seq - b.seq)
+      : [];
+  const payNext = unpaidRows[0];
+  const owedBase = unpaidRows.reduce((a, p) => a + num(p.base_amount), 0);
+  const owedFee = unpaidRows.reduce((a, p) => a + num(p.fee_amount), 0);
+  const owed = unpaidRows.reduce((a, p) => a + num(p.total_amount), 0);
+  const busy = payMutation.isPending || payOffMutation.isPending;
+  const payOffIntro = `You're about to pay all ${unpaidRows.length} remaining installments for ${plan.property_title} at once, from your wallet balance.`;
+  const payOffButton = `Pay ${fmtUSD(owed)} from wallet`;
 
   const total = plan.payments.reduce((a, p) => a + num(p.total_amount), 0);
   const paidPayments = plan.payments.filter((p) => p.status === "paid");
@@ -407,6 +445,36 @@ function PlanCard({
             </div>
           )}
 
+          {/* Paying is always in reach here, on a phone too: the schedule table below scrolls
+              sideways on a small screen, so its per-row "Pay now" is not the only way in. */}
+          {payNext && (
+            <div className="flex flex-col sm:flex-row gap-2 pt-1" data-testid="plan-pay-actions">
+              <Button
+                className="gap-1.5 w-full sm:w-auto"
+                disabled={busy}
+                onClick={() => setConfirming(payNext)}
+              >
+                <Wallet className="h-4 w-4" />
+                <span>Pay next installment</span>
+                <span aria-hidden="true">·</span>
+                <span dir="ltr">{fmtUSD(num(payNext.total_amount))}</span>
+              </Button>
+              {unpaidRows.length > 1 && (
+                <Button
+                  variant="outline"
+                  className="gap-1.5 w-full sm:w-auto"
+                  disabled={busy}
+                  onClick={() => setPayingOff(true)}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>Pay off the plan</span>
+                  <span aria-hidden="true">·</span>
+                  <span dir="ltr">{fmtUSD(owed)}</span>
+                </Button>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Button
               size="sm"
@@ -498,7 +566,7 @@ function PlanCard({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={payMutation.isPending}
+                            disabled={busy}
                             onClick={() => setConfirming(p)}
                           >
                             Pay now
@@ -526,11 +594,12 @@ function PlanCard({
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto">
           {confirming &&
             (() => {
               const amount = num(confirming.total_amount);
               const short = walletBalance < amount;
+              const payLabel = `Pay ${fmtUSD(amount)} from wallet`;
               const label =
                 confirming.kind === "downpayment"
                   ? "down payment"
@@ -602,16 +671,86 @@ function PlanCard({
                         payMutation.mutate(confirming.id);
                       }}
                     >
-                      {payMutation.isPending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <>Pay {fmtUSD(amount)} from wallet</>
-                      )}
+                      {payMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : payLabel}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </>
               );
             })()}
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Pay off: the whole remainder at once. Same wallet source and shortfall rule as one
+          installment; the plan completes (handover) when it goes through. */}
+      <AlertDialog open={payingOff} onOpenChange={(o) => !o && !payOffMutation.isPending && setPayingOff(false)}>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto" data-testid="payoff-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Pay off the plan</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 pt-1">
+                <p>
+                  {payOffIntro}
+                </p>
+                <div className="rounded-lg border bg-muted/40 p-3 space-y-2 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">Base</span>
+                    <span className="font-medium text-foreground">{fmtUSD(owedBase)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">Installment fees</span>
+                    <span className="font-medium text-foreground">{fmtUSD(owedFee)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t pt-2">
+                    <span className="text-muted-foreground">Total</span>
+                    <span className="font-semibold text-foreground">{fmtUSD(owed)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground inline-flex items-center gap-1.5">
+                      <Wallet className="h-3.5 w-3.5" /> Wallet balance
+                    </span>
+                    <span
+                      className={`font-semibold ${walletBalance < owed ? "text-destructive" : "text-foreground"}`}
+                    >
+                      {fmtUSD(walletBalance)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground inline-flex items-center gap-1.5">
+                      <ArrowRight className="h-3.5 w-3.5" /> Ownership after this payment
+                    </span>
+                    <span className="font-semibold text-primary">
+                      {`All ${plan.units_total} units fully vested`}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-xs">
+                  The plan completes at once (handover), so rental income begins from the next
+                  distribution.
+                </p>
+                {walletBalance < owed && (
+                  <p className="text-destructive text-sm">
+                    Your wallet balance is too low.{" "}
+                    <Link to="/dashboard?tab=wallet" className="underline font-medium">
+                      Add funds
+                    </Link>
+                    , then try again.
+                  </p>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={payOffMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={walletBalance < owed || payOffMutation.isPending}
+              onClick={(e) => {
+                e.preventDefault(); // keep the dialog open until the mutation resolves
+                payOffMutation.mutate();
+              }}
+            >
+              {payOffMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : payOffButton}
+            </AlertDialogAction>
+          </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </Card>

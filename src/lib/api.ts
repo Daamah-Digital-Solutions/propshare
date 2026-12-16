@@ -1763,6 +1763,13 @@ export const installmentsApi = {
       headers: { "Idempotency-Key": crypto.randomUUID() },
     });
   },
+  /** Pay every installment still unpaid on a running plan at once, from the wallet. */
+  payOff(planId: string): Promise<InstallmentPlan> {
+    return apiRequest<InstallmentPlan>(`/api/v1/installments/${planId}/payoff`, {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+    });
+  },
   /** Download this plan as a branded PDF (official design + logo, full schedule + details). */
   downloadSchedule(planId: string): Promise<Blob> {
     return fetchBlob(`/api/v1/installments/${planId}/schedule.pdf`);
