@@ -27,7 +27,9 @@ export default defineConfig(({ mode }) => ({
       includeAssets: ["favicon.ico", "icon-192.png", "icon-512.png"],
       manifest: {
         name: "Capimax PropShare",
-        short_name: "Capimax",
+        // the label under the installed icon: a phone shows about 12 letters there, so
+        // "Capimax PropShare" would be cut to "Capimax Pro…" (client, 2026-12-16)
+        short_name: "PropShare",
         description: "Invest in premium real estate through fractional ownership. Earn rental income and benefit from property appreciation starting at $100.",
         theme_color: "#1a365d",
         background_color: "#ffffff",
