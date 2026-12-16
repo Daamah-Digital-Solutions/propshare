@@ -2,6 +2,7 @@ import HeroSection from "@/components/home/HeroSection";
 import NotificationsSection from "@/components/home/NotificationsSection";
 import FeaturedProperties from "@/components/home/FeaturedProperties";
 import HowItWorksSection from "@/components/home/HowItWorks";
+import GetStarted from "@/components/home/GetStarted";
 import BenefitsSection from "@/components/home/BenefitsSection";
 import SecondaryMarket from "@/components/home/SecondaryMarket";
 import LiquiditySection from "@/components/home/LiquiditySection";
@@ -15,6 +16,7 @@ const Index = () => {
     <div className="min-h-screen bg-background">
       <main>
         <HeroSection />
+        <GetStarted />
         <PropertyTypesBanner />
         <FeaturedProperties />
         <HowItWorksSection />

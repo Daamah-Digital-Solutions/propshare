@@ -5509,5 +5509,15 @@
  "Paying off this plan takes ${0} and your wallet holds ${1}.": "Solder ce plan nécessite ${0} et votre portefeuille contient ${1}.",
  "You paid off your plan for {0} from your wallet: ${1} for the {2} remaining installment(s). All {3} units are now fully vested — the plan is complete.": "Vous avez soldé votre plan pour {0} depuis votre portefeuille : ${1} pour les {2} échéance(s) restante(s). Les {3} parts sont désormais entièrement acquises — le plan est terminé.",
  "remaining installments for $": "échéances restantes pour $",
- "All {0} units fully vested": "Les {0} parts entièrement acquises"
+ "All {0} units fully vested": "Les {0} parts entièrement acquises",
+ "Start here": "Commencez ici",
+ "Start investing in 5 steps": "Commencez à investir en 5 étapes",
+ "Sign up with your email in a minute.": "Inscrivez-vous avec votre e-mail en une minute.",
+ "Complete KYC once to unlock investing.": "Complétez le KYC une fois pour débloquer l'investissement.",
+ "Fund your wallet": "Alimentez votre portefeuille",
+ "Add money by card, bank transfer or crypto.": "Ajoutez des fonds par carte, virement bancaire ou crypto.",
+ "Invest in a property": "Investissez dans un bien",
+ "Choose a property and own your share from $100.": "Choisissez un bien et possédez votre part dès 100 $.",
+ "Earn returns": "Percevez des rendements",
+ "Receive rental income and follow your portfolio.": "Recevez les revenus locatifs et suivez votre portefeuille."
 }

@@ -5509,5 +5509,15 @@
  "Paying off this plan takes ${0} and your wallet holds ${1}.": "يتطلب سداد هذه الخطة ${0}، ورصيد محفظتك ${1}.",
  "You paid off your plan for {0} from your wallet: ${1} for the {2} remaining installment(s). All {3} units are now fully vested — the plan is complete.": "سدّدت خطتك لعقار {0} من محفظتك: ${1} مقابل الأقساط المتبقية ({2}). أصبحت جميع الوحدات ({3}) مكتسبة بالكامل، واكتملت الخطة.",
  "remaining installments for $": "الأقساط المتبقية لعقار $",
- "All {0} units fully vested": "جميع الوحدات ({0}) مكتسبة بالكامل"
+ "All {0} units fully vested": "جميع الوحدات ({0}) مكتسبة بالكامل",
+ "Start here": "ابدأ من هنا",
+ "Start investing in 5 steps": "ابدأ الاستثمار في 5 خطوات",
+ "Sign up with your email in a minute.": "سجّل ببريدك الإلكتروني في دقيقة.",
+ "Complete KYC once to unlock investing.": "أكمل التحقق من الهوية مرة واحدة ليُتاح لك الاستثمار.",
+ "Fund your wallet": "موّل محفظتك",
+ "Add money by card, bank transfer or crypto.": "أضف رصيدًا بالبطاقة أو التحويل البنكي أو العملات الرقمية.",
+ "Invest in a property": "استثمر في عقار",
+ "Choose a property and own your share from $100.": "اختر عقارًا وامتلك حصتك بدءًا من 100 دولار.",
+ "Earn returns": "احصل على العوائد",
+ "Receive rental income and follow your portfolio.": "استلم دخل الإيجار وتابع محفظتك الاستثمارية."
 }
