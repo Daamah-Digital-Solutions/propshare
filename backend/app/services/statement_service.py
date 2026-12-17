@@ -209,7 +209,8 @@ async def build_statement(
     txs = (
         (
             await session.execute(
-                select(Transaction).where(
+                select(Transaction)
+                .where(
                     Transaction.user_id == user_id,
                     Transaction.created_at >= lo,
                     Transaction.created_at < hi,

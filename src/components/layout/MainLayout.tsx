@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Bell, Search, User } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { notificationApi } from "@/lib/api";
+import { ResidencePrompt } from "@/components/auth/ResidencePrompt";
 
 interface MainLayoutProps {
   children: ReactNode;
@@ -18,10 +19,13 @@ interface MainLayoutProps {
 export function MainLayout({ children }: MainLayoutProps) {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // the Control Center is a staff tool with its own layout: no member sidebar or bottom bar
+  const bare = pathname === "/control-center" || pathname.startsWith("/control-center/");
   const { data: unread } = useQuery({
     queryKey: ["notifications", "unread-count"],
     queryFn: notificationApi.unreadCount,
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && !bare,
     refetchInterval: 60000,
   });
   const unreadCount = unread?.count ?? 0;
@@ -31,6 +35,8 @@ export function MainLayout({ children }: MainLayoutProps) {
     const q = search.trim();
     navigate(q ? `/marketplace?q=${encodeURIComponent(q)}` : "/marketplace");
   };
+
+  if (bare) return <>{children}</>;
 
   return (
     <SidebarProvider defaultOpen={true}>
@@ -110,6 +116,9 @@ export function MainLayout({ children }: MainLayoutProps) {
 
           {/* Mobile Bottom Navigation */}
           <MobileBottomNav />
+
+          {/* asks an account with no country of residence for it, once */}
+          {isAuthenticated && <ResidencePrompt />}
         </SidebarInset>
       </div>
     </SidebarProvider>

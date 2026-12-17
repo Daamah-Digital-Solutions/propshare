@@ -134,16 +134,16 @@ async def test_the_listing_editor_takes_both_figures_optionally(client, db):
     assert "Sold on the platform now: 0%. Investors see 0%." in page
 
     # created with the boxes blank: 0
-    assert db(
-        "SELECT entered_funded_pct, entered_investors FROM properties WHERE id=:i", i=pid
-    )[0] == (0, 0)
+    assert db("SELECT entered_funded_pct, entered_investors FROM properties WHERE id=:i", i=pid)[
+        0
+    ] == (0, 0)
 
     form = {**CREATE_FORM, "entered_funded_pct": "35.5", "entered_investors": "12"}
     r = await client.post(ed, data={"action": "save_core", **form})
     assert r.status_code == 200 and "Listing details saved" in r.text
-    assert db(
-        "SELECT entered_funded_pct, entered_investors FROM properties WHERE id=:i", i=pid
-    )[0] == (35.5, 12)
+    assert db("SELECT entered_funded_pct, entered_investors FROM properties WHERE id=:i", i=pid)[
+        0
+    ] == (35.5, 12)
     assert "Investors see 35.5%." in r.text and "Investors see 12." in r.text
     assert 'value="35.5"' in r.text and 'value="12"' in r.text
 
@@ -159,7 +159,9 @@ async def test_the_listing_editor_takes_both_figures_optionally(client, db):
     assert r.status_code == 400
     assert "Already funded outside the platform (%): must be between 0 and 100" in r.text
     r = await client.post(ed, data={"action": "save_core", **form, "entered_investors": "2.5"})
-    assert r.status_code == 400 and "Investors outside the platform: must be a whole number" in r.text
+    assert (
+        r.status_code == 400 and "Investors outside the platform: must be a whole number" in r.text
+    )
     assert db("SELECT entered_investors FROM properties WHERE id=:i", i=pid)[0][0] == 15
 
     # emptied again: back to 0 and to the platform's own figures
@@ -167,6 +169,6 @@ async def test_the_listing_editor_takes_both_figures_optionally(client, db):
         ed, data={"action": "save_core", **form, "entered_funded_pct": "", "entered_investors": ""}
     )
     assert r.status_code == 200
-    assert db(
-        "SELECT entered_funded_pct, entered_investors FROM properties WHERE id=:i", i=pid
-    )[0] == (0, 0)
+    assert db("SELECT entered_funded_pct, entered_investors FROM properties WHERE id=:i", i=pid)[
+        0
+    ] == (0, 0)

@@ -613,10 +613,13 @@ async def _buy_position(
     ]
     if resale_fee > 0:  # a fee of zero (the rate is 0, or it rounds to nothing) is no line
         lines.append((TransactionType.fee, resale_fee, "Resale fee (one-time)"))
+    trade_id = uuid.uuid4()  # every wallet entry of this trade names the trade row below
     buyer_wallet = await wallet_service.debit(
         session,
         user_id=buyer_id,
         reference_id=listing.id,
+        source_type="secondary_trade",
+        source_id=trade_id,
         line_items=lines,
         actor_id=buyer_id,
     )
@@ -626,11 +629,13 @@ async def _buy_position(
         user_id=seller_id,
         amount=cash,
         reference_id=listing.id,
+        source_type="secondary_trade",
+        source_id=trade_id,
         tx_type=TransactionType.secondary_sale,
         description=f"Installment position sold — {prop.title}",
         actor_id=buyer_id,
     )
-    await _seller_fee_lines(session, seller_id, listing.id, fees, prop.title, buyer_id)
+    await _seller_fee_lines(session, seller_id, listing.id, trade_id, fees, prop.title, buyer_id)
 
     now = _utcnow()
     bought_plan = plan
@@ -645,6 +650,7 @@ async def _buy_position(
             entry_price=listing.price_per_unit,
             ledger_price=listing.price_per_unit,
             reasons=("secondary_sale", "secondary_purchase"),
+            source=("secondary_trade", trade_id),
             actor_id=buyer_id,
         )
     # The units vested so far change hands (Σ per property conserved); the rest vest to the
@@ -658,6 +664,8 @@ async def _buy_position(
                 units=-vested,
                 unit_price=listing.price_per_unit,
                 reason="secondary_sale",
+                source_type="secondary_trade",
+                source_id=trade_id,
             )
         )
         session.add(
@@ -668,6 +676,8 @@ async def _buy_position(
                 units=vested,
                 unit_price=listing.price_per_unit,
                 reason="secondary_purchase",
+                source_type="secondary_trade",
+                source_id=trade_id,
                 fee_rate=buyer_fee_rate,
             )
         )
@@ -691,6 +701,7 @@ async def _buy_position(
         listing.sold_at = now
 
     trade = SecondaryTrade(
+        id=trade_id,
         listing_id=listing.id,
         property_id=plan.property_id,
         seller_id=seller_id,
@@ -947,10 +958,13 @@ async def buy_listing(
     ]
     if resale_fee > 0:  # a resale fee set to zero is no line (the wallet refuses empty ones)
         lines.append((TransactionType.fee, resale_fee, "Resale fee (one-time)"))
+    trade_id = uuid.uuid4()  # every wallet entry of this trade names the trade row below
     buyer_wallet = await wallet_service.debit(
         session,
         user_id=buyer_id,
         reference_id=listing.id,
+        source_type="secondary_trade",
+        source_id=trade_id,
         line_items=lines,
         actor_id=buyer_id,
     )
@@ -962,11 +976,13 @@ async def buy_listing(
         user_id=seller_id,
         amount=gross,
         reference_id=listing.id,
+        source_type="secondary_trade",
+        source_id=trade_id,
         tx_type=TransactionType.secondary_sale,
         description=f"Secondary sale — {prop.title}",
         actor_id=buyer_id,
     )
-    await _seller_fee_lines(session, seller_id, listing.id, fees, prop.title, buyer_id)
+    await _seller_fee_lines(session, seller_id, listing.id, trade_id, fees, prop.title, buyer_id)
 
     # Move ownership: seller -units, buyer +units (Σ per property conserved).
     session.add(
@@ -977,6 +993,8 @@ async def buy_listing(
             units=-units,
             unit_price=listing.price_per_unit,
             reason="secondary_sale",
+            source_type="secondary_trade",
+            source_id=trade_id,
         )
     )
     session.add(
@@ -987,6 +1005,8 @@ async def buy_listing(
             units=units,
             unit_price=listing.price_per_unit,
             reason="secondary_purchase",
+            source_type="secondary_trade",
+            source_id=trade_id,
             fee_rate=buyer_fee_rate,  # Decision 2: platform rate at acquisition
         )
     )
@@ -998,6 +1018,7 @@ async def buy_listing(
         listing.sold_at = _utcnow()
 
     trade = SecondaryTrade(
+        id=trade_id,
         listing_id=listing.id,
         property_id=property_id,
         seller_id=seller_id,
@@ -1413,6 +1434,7 @@ async def _seller_fee_lines(
     session: AsyncSession,
     seller_id: uuid.UUID,
     listing_id: uuid.UUID,
+    trade_id: uuid.UUID,
     fees: market_fees.SecondaryFees,
     title: str,
     actor_id: uuid.UUID,
@@ -1424,6 +1446,8 @@ async def _seller_fee_lines(
             session,
             user_id=seller_id,
             reference_id=listing_id,
+            source_type="secondary_trade",
+            source_id=trade_id,
             line_items=[(TransactionType.fee, fees.seller_fee, f"Seller fee — {title}")],
             actor_id=actor_id,
         )
@@ -1433,6 +1457,8 @@ async def _seller_fee_lines(
             user_id=seller_id,
             amount=fees.lp_fee_share,
             reference_id=listing_id,
+            source_type="secondary_trade",
+            source_id=trade_id,
             tx_type=TransactionType.lp_fee_share,
             description=f"Your share of the buyer's fee (liquidity provider) — {title}",
             actor_id=actor_id,

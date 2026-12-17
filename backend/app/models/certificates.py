@@ -1,4 +1,4 @@
-"""Investment certificates (client, 2026-10-28) — DDL owned by alembic/0038 and 0047.
+"""Investment certificates (client, 2026-10-28) — DDL owned by alembic/0038, 0047 and 0061.
 
 Each row is one certificate issued to a holder for their units in one property, with the secret
 code its QR leads to (``/verify/{verification_code}``). See ``certificate_service``.
@@ -60,6 +60,14 @@ class InvestmentCertificate(Base):
     revoked_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     revocation_reason: Mapped[str | None] = mapped_column(Text)
+    # 0061 (DF-14): the last unit movement of the holding when this was issued, and its source
+    # (app.core.sources.UNIT_SOURCES), so a certificate traces to the purchase / trade / gift /
+    # transfer behind it. NULL on older certificates the backfill could not place.
+    ledger_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ownership_ledger.id", ondelete="SET NULL")
+    )
+    source_type: Mapped[str | None] = mapped_column(Text)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     verification_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     last_verified_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime.datetime] = mapped_column(

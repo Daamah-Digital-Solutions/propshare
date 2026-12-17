@@ -11,7 +11,11 @@ import { describe, it, expect } from "vitest";
 const FORBIDDEN = /on-chain|tokeni[sz]ed|tokenization|blockchain|smart[- ]contract/i;
 const ROOTS = ["src/pages", "src/components/property", "src/components/marketplace"];
 // documentCategories.ts carries the legacy "audit" category label — handled in Step 3.
-const ALLOW = new Set<string>([]);
+const ALLOW = new Set<string>([
+  // Staff-only Control Center: the rights register records BRX's smart contracts and their
+  // factory, which the client's records letter (2026-12-15) asks it to cover. No investor sees it.
+  "src/pages/control/records/common.tsx",
+]);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

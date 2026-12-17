@@ -59,6 +59,7 @@ def create_access_token(
     roles: list[str],
     active_role: str | None,
     now: dt.datetime | None = None,
+    mfa_at: dt.datetime | None = None,
 ) -> str:
     settings = get_settings()
     issued = now or dt.datetime.now(dt.UTC)
@@ -70,6 +71,11 @@ def create_access_token(
         "exp": int((issued + dt.timedelta(seconds=settings.access_token_ttl_seconds)).timestamp()),
         "typ": "access",
     }
+    if mfa_at is not None:
+        # when this session passed the second sign-in step (kept across refreshes). The Control
+        # Center asks for a session that passed it since two-factor sign-in was last turned on,
+        # not only an account that has it on
+        payload["mfa_at"] = int(mfa_at.timestamp() * 1000)  # milliseconds
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 

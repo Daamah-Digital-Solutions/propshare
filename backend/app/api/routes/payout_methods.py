@@ -76,9 +76,7 @@ async def add_bank_account(body: BankAccountIn, principal: PrincipalDep, session
 
 
 @router.post("/bank-accounts/{account_id}/default", response_model=BankAccountOut)
-async def default_bank_account(
-    account_id: uuid.UUID, principal: PrincipalDep, session: SessionDep
-):
+async def default_bank_account(account_id: uuid.UUID, principal: PrincipalDep, session: SessionDep):
     acct = await payout_methods_service.set_default_bank_account(
         session, principal.user_id, account_id
     )
@@ -111,9 +109,7 @@ async def add_crypto_wallet(body: CryptoWalletIn, principal: PrincipalDep, sessi
 
 
 @router.post("/crypto-wallets/{wallet_id}/default", response_model=CryptoWalletOut)
-async def default_crypto_wallet(
-    wallet_id: uuid.UUID, principal: PrincipalDep, session: SessionDep
-):
+async def default_crypto_wallet(wallet_id: uuid.UUID, principal: PrincipalDep, session: SessionDep):
     w = await payout_methods_service.set_default_crypto_wallet(
         session, principal.user_id, wallet_id
     )

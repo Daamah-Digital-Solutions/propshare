@@ -42,4 +42,3 @@ input{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d9dcd8
 <div class="help">Lost your phone? Enter one of your recovery codes instead, such as ABCD-EFGH-JKLM-NPQR.</div>
 <button type="submit">Continue</button> <a href="/admin/logout" style="margin-left:10px;font-size:13px">Log out</a>
 </form></body></html>"""
-

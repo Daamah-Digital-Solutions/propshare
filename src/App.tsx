@@ -62,6 +62,7 @@ const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
 const ConfirmEmailChange = lazy(() => import("./pages/ConfirmEmailChange"));
 const NotFound = lazy(() => import("./pages/NotFound"));
+const ControlCenter = lazy(() => import("./pages/control/ControlCenter"));
 
 const queryClient = new QueryClient();
 
@@ -233,6 +234,15 @@ const App = () => (
                   <Route path="/developers/:slug" element={<DeveloperProfile />} />
                   {/* public: a person an account holder named reports a death and claims */}
                   <Route path="/estate-claim" element={<EstateClaim />} />
+                  {/* staff only: the server checks the role, the account and two-factor sign-in */}
+                  <Route
+                    path="/control-center/*"
+                    element={
+                      <ProtectedRoute>
+                        <ControlCenter />
+                      </ProtectedRoute>
+                    }
+                  />
                   {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
                   <Route path="*" element={<NotFound />} />
                 </Routes>

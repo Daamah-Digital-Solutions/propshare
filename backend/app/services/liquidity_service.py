@@ -335,10 +335,13 @@ async def fund_exit_request(
         await session.execute(select(Wallet).where(Wallet.user_id == uid).with_for_update())
 
     # Debit the LP the discounted buyback price. Over-balance -> 422, whole tx rolls back.
+    position_id = uuid.uuid4()  # every wallet entry of this deal names the position below
     lp_wallet = await wallet_service.debit(
         session,
         user_id=lp_user_id,
         reference_id=req.id,
+        source_type="lp_position",
+        source_id=position_id,
         line_items=[(TransactionType.investment, lp_price, f"LP buyback — {prop.title}")],
         actor_id=lp_user_id,
     )
@@ -351,6 +354,8 @@ async def fund_exit_request(
         user_id=seller_id,
         amount=lp_price,
         reference_id=req.id,
+        source_type="lp_position",
+        source_id=position_id,
         tx_type=TransactionType.secondary_sale,
         description=f"Instant exit — {prop.title}",
         actor_id=lp_user_id,
@@ -360,11 +365,15 @@ async def fund_exit_request(
             session,
             user_id=seller_id,
             reference_id=req.id,
+            source_type="lp_position",
+            source_id=position_id,
             line_items=[(TransactionType.fee, liquidity_fee, "Liquidity fee")],
             actor_id=lp_user_id,
         )
     # the provider's share of the seller's fee (0045), credited once with the deal
-    share = await _credit_lp_share(session, lp_user_id, req.id, lp_price, liquidity_fee, prop.title)
+    share = await _credit_lp_share(
+        session, lp_user_id, req.id, position_id, lp_price, liquidity_fee, prop.title
+    )
 
     # Move ownership seller -> LP (Σ/property conserved). LP's acquired row carries the
     # platform management-fee rate at acquisition (Decision 2).
@@ -377,6 +386,8 @@ async def fund_exit_request(
             units=-units,
             unit_price=req.unit_price_snapshot,
             reason="lp_buyback",
+            source_type="lp_position",
+            source_id=position_id,
         )
     )
     session.add(
@@ -387,6 +398,8 @@ async def fund_exit_request(
             units=units,
             unit_price=req.unit_price_snapshot,
             reason="lp_acquire",
+            source_type="lp_position",
+            source_id=position_id,
             fee_rate=lp_fee_rate,
         )
     )
@@ -397,6 +410,7 @@ async def fund_exit_request(
         req.filled_at = _utcnow()
 
     position = LpPosition(
+        id=position_id,
         lp_user_id=lp_user_id,
         classification="active",
         principal_amount=lp_price,
@@ -902,10 +916,13 @@ async def _fund_plan_request(
 
     for uid in sorted([lp_user_id, seller_id], key=str):
         await session.execute(select(Wallet).where(Wallet.user_id == uid).with_for_update())
+    position_id = uuid.uuid4()  # every wallet entry of this deal names the position below
     lp_wallet = await wallet_service.debit(
         session,
         user_id=lp_user_id,
         reference_id=req.id,
+        source_type="lp_position",
+        source_id=position_id,
         line_items=[
             (TransactionType.investment, cash, f"LP buyback — {prop.title} (installment plan)")
         ],
@@ -917,6 +934,8 @@ async def _fund_plan_request(
         user_id=seller_id,
         amount=cash,
         reference_id=req.id,
+        source_type="lp_position",
+        source_id=position_id,
         tx_type=TransactionType.secondary_sale,
         description=f"Instant exit — {prop.title} (installment plan)",
         actor_id=lp_user_id,
@@ -926,11 +945,15 @@ async def _fund_plan_request(
             session,
             user_id=seller_id,
             reference_id=req.id,
+            source_type="lp_position",
+            source_id=position_id,
             line_items=[(TransactionType.fee, liquidity_fee, "Liquidity fee")],
             actor_id=lp_user_id,
         )
     # the provider's share of the seller's fee (0045), credited once with the deal
-    share = await _credit_lp_share(session, lp_user_id, req.id, cash, liquidity_fee, prop.title)
+    share = await _credit_lp_share(
+        session, lp_user_id, req.id, position_id, cash, liquidity_fee, prop.title
+    )
 
     whole = units == plan.units_total
     taken = await installment_service.take_plan_units(
@@ -943,6 +966,7 @@ async def _fund_plan_request(
         ledger_price=req.unit_price_snapshot,
         reasons=("lp_buyback", "lp_acquire"),
         ref_id=req.id,
+        source=("lp_position", position_id),
         actor_id=lp_user_id,
     )
 
@@ -952,6 +976,7 @@ async def _fund_plan_request(
         req.filled_at = _utcnow()
 
     position = LpPosition(
+        id=position_id,
         lp_user_id=lp_user_id,
         classification="active",
         principal_amount=cash,
@@ -1033,6 +1058,7 @@ async def _credit_lp_share(
     session: AsyncSession,
     lp_user_id: uuid.UUID,
     request_id: uuid.UUID,
+    position_id: uuid.UUID,
     deal: decimal.Decimal,
     seller_fee: decimal.Decimal,
     title: str,
@@ -1048,6 +1074,8 @@ async def _credit_lp_share(
             user_id=lp_user_id,
             amount=share,
             reference_id=request_id,
+            source_type="lp_position",
+            source_id=position_id,
             tx_type=TransactionType.lp_fee_share,
             description=f"Your share of the seller's fee (liquidity provider) — {title}",
             actor_id=lp_user_id,

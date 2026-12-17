@@ -115,3 +115,40 @@ async def test_old_certificates_keep_their_signature(client, db):
         cert.payment_status = None  # as issued before 0047
         old = certificate_service._signature(cert)
         assert old != signed  # the status is part of what a new certificate signs
+
+
+@pytest.mark.asyncio
+async def test_a_holder_left_with_no_unit_has_no_valid_certificate(client, db):
+    """A full sale, gift or transfer leaves the holder with no unit: the certificate that stated
+    them is superseded in the same transaction (it no longer reads as valid anywhere)."""
+    import uuid as _uuid
+
+    from app.core.db import session_scope
+    from app.models import OwnershipLedger
+
+    token = await _verified_user(client, db, "auto-empty@i.com")
+    uid = str(_uid(db, "auto-empty@i.com"))
+    _fund_wallet(db, uid, 10000)
+    pid = _seed_property(db)
+    assert (await _invest(client, token, pid, 500, "wallet")).status_code == 200
+    assert len(_valid(db, uid, pid)) == 1
+
+    # the units leave in one move (written through the ORM, as every service does)
+    inv = db("SELECT id FROM investments WHERE user_id=:u", u=uid)[0][0]
+    async with session_scope() as session:
+        session.add(
+            OwnershipLedger(
+                user_id=_uuid.UUID(uid), property_id=_uuid.UUID(pid), units=-5,
+                unit_price=100, reason="test_out", source_type="investment",
+                source_id=inv,
+            )
+        )  # fmt: skip
+    assert _valid(db, uid, pid) == []
+    assert [s for s, _u, _p in _all(db, uid, pid)] == ["superseded"]
+    assert (
+        db(
+            "SELECT count(*) FROM audit_log WHERE action='certificate.superseded'"
+            " AND after->>'reason'='no units held'"
+        )[0][0]
+        == 1
+    )

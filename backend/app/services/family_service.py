@@ -549,6 +549,8 @@ async def create_transfer(
                 unit_price=prop.unit_price,
                 reason="family_transfer_out",
                 ref_id=transfer_id,
+                source_type="family_transfer",
+                source_id=transfer_id,
             )
         )
         session.add(
@@ -561,6 +563,8 @@ async def create_transfer(
                 reason="family_transfer_in",
                 fee_rate=mgmt_rate,  # Decision-2: recipient carries the fee liability
                 ref_id=transfer_id,
+                source_type="family_transfer",
+                source_id=transfer_id,
             )
         )
         if transfer_fee > 0:
@@ -568,6 +572,8 @@ async def create_transfer(
                 session,
                 user_id=from_user,
                 reference_id=group.id,
+                source_type="family_transfer",
+                source_id=transfer_id,
                 line_items=[(TransactionType.fee, transfer_fee, "Family transfer fee")],
                 actor_id=owner_id,
             )
@@ -734,12 +740,15 @@ async def allocate_returns(
         return {"member_id": str(member_id), "amount": str(amount_dec), "replayed": True}
 
     real = _is_real(member) and member.user_id is not None
+    allocation_id = uuid.uuid4()  # the wallet entries name the allocation row below
     if real and member.user_id is not None:
         # Real wallet transfer owner -> member.
         await wallet_service.debit(
             session,
             user_id=owner_id,
             reference_id=group.id,
+            source_type="family_return_allocation",
+            source_id=allocation_id,
             line_items=[(TransactionType.family_allocation, amount_dec, "Family allocation")],
             actor_id=owner_id,
         )
@@ -748,13 +757,17 @@ async def allocate_returns(
             user_id=member.user_id,
             amount=amount_dec,
             reference_id=group.id,
+            source_type="family_return_allocation",
+            source_id=allocation_id,
             tx_type=TransactionType.family_allocation,
             description="Family allocation received",
             actor_id=owner_id,
         )
     # Record either way (real = audit trail; pending = the record-only claim).
     session.add(
-        FamilyReturnAllocation(family_group_id=group.id, member_id=member_id, amount=amount_dec)
+        FamilyReturnAllocation(
+            id=allocation_id, family_group_id=group.id, member_id=member_id, amount=amount_dec
+        )
     )
     member.allocated_returns = member.allocated_returns + amount_dec
     if not real:
@@ -866,10 +879,13 @@ async def reinvest(
 
     # Debit the owner's wallet the full amount; they receive `units` at the subsidy.
     mgmt_rate = await settings_service.get_management_fee_pct(session)
+    ledger_id = uuid.uuid4()  # the wallet entry names the ledger row below
     wallet = await wallet_service.debit(
         session,
         user_id=owner_id,
         reference_id=property_id,
+        source_type="ownership_ledger",
+        source_id=ledger_id,
         line_items=[(TransactionType.investment, amount_dec, f"Family reinvest — {prop.title}")],
         actor_id=owner_id,
     )
@@ -878,12 +894,15 @@ async def reinvest(
     prop.funded_amount = prop.funded_amount + amount_dec
     session.add(
         OwnershipLedger(
+            id=ledger_id,
             user_id=owner_id,
             property_id=property_id,
             investment_id=None,
             units=units,
             unit_price=prop.unit_price,  # nominal value of the units acquired
             reason="family_reinvest",
+            source_type="ownership_ledger",
+            source_id=ledger_id,
             fee_rate=mgmt_rate,
         )
     )
@@ -997,6 +1016,8 @@ async def materialize_for_user(session: AsyncSession, *, user_id: uuid.UUID) -> 
                     unit_price=prop.unit_price,
                     reason="family_transfer_out",
                     ref_id=tr.id,
+                    source_type="family_transfer",
+                    source_id=tr.id,
                 )
             )
             session.add(
@@ -1009,6 +1030,8 @@ async def materialize_for_user(session: AsyncSession, *, user_id: uuid.UUID) -> 
                     reason="family_transfer_in",
                     fee_rate=mgmt_rate,
                     ref_id=tr.id,
+                    source_type="family_transfer",
+                    source_id=tr.id,
                 )
             )
             tr.status = "completed"
@@ -1092,6 +1115,8 @@ async def _release_owed(session: AsyncSession, member: FamilyMember, *, user_id:
                 session,
                 user_id=payer,
                 reference_id=member.id,
+                source_type="family_member",
+                source_id=member.id,
                 line_items=[(TransactionType.family_allocation, owed, "Family returns released")],
                 actor_id=user_id,
             )
@@ -1100,6 +1125,8 @@ async def _release_owed(session: AsyncSession, member: FamilyMember, *, user_id:
                 user_id=user_id,
                 amount=owed,
                 reference_id=member.id,
+                source_type="family_member",
+                source_id=member.id,
                 tx_type=TransactionType.family_allocation,
                 description="Family returns released on verification",
                 actor_id=user_id,

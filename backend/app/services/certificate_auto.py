@@ -6,7 +6,8 @@ Every movement of units is a row of the ownership ledger (a purchase, an install
 vests, a market purchase or sale, a liquidity-provider deal, a transfer, a gift, a family or
 estate move). The session notes each (holder, property) whose ledger moved; just before the
 transaction commits, ``issue_pending`` issues the holder's current certificate for each one that
-still holds units (superseding the one that stated the old number), so the certificate exists
+still holds units (superseding the one that stated the old number), and supersedes the
+certificate of one who no longer holds any, so the certificate exists
 when the purchase completes, not only when the Certificates tab is opened. An installment plan
 whose status changes (completed, cancelled) is noted too: its holder's certificate turns from
 provisional to final even when the last payment vests no new unit.
@@ -60,6 +61,10 @@ async def issue_pending(session: AsyncSession) -> int:
                         await certificate_service.current_certificate(
                             session, user_id=user_id, property_id=property_id
                         )
+                        done += 1
+                    elif await certificate_service.close_emptied(
+                        session, user_id=user_id, property_id=property_id
+                    ):
                         done += 1
             except Exception:  # noqa: BLE001 — never undo the purchase over its certificate
                 log.exception(

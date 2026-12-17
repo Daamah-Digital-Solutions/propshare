@@ -571,17 +571,29 @@ async def test_pay_off_settles_every_unpaid_installment_and_completes(client, db
     assert _total_invested(db, uid) == 1200.0
     assert _available(db, pid) + _total_ledger(db, pid) + _plan_unvested(db, pid) == 100
     # one receipt for the pay-off, not one per installment
-    assert db(
-        "SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title='Installment plan paid off'",
-        u=uid,
-    )[0][0] == 1
-    assert db(
-        "SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title='Installment paid'", u=uid
-    )[0][0] == 2  # the down payment and the one paid by hand
-    assert db(
-        "SELECT COUNT(*) FROM audit_log WHERE action='installment.plan.paid_off' AND entity_id=:p",
-        p=plan["id"],
-    )[0][0] == 1
+    assert (
+        db(
+            "SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title='Installment plan paid"
+            " off'",
+            u=uid,
+        )[0][0]
+        == 1
+    )
+    assert (
+        db(
+            "SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title='Installment paid'",
+            u=uid,
+        )[0][0]
+        == 2
+    )  # the down payment and the one paid by hand
+    assert (
+        db(
+            "SELECT COUNT(*) FROM audit_log WHERE action='installment.plan.paid_off' AND"
+            " entity_id=:p",
+            p=plan["id"],
+        )[0][0]
+        == 1
+    )
 
     # again: nothing left, nothing charged
     after = _balance(db, uid)

@@ -23,6 +23,7 @@ from starlette.datastructures import UploadFile
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from app.admin_audit import audit_read
 from app.admin_listing import _STYLE, is_full_admin
 from app.core.db import session_scope
 from app.core.errors import AppError
@@ -178,6 +179,7 @@ _CLAIM_PAGE = _env.from_string(
 {% if c.admin_note %}<dl class="kv" style="margin-top:10px"><dt>Last message to the claimant</dt><dd style="white-space:pre-line">{{ c.admin_note }}</dd></dl>{% endif %}</div>
 </div></body></html>"""
 )
+
 
 def _amount(line: dict) -> str:
     """A share as the page prints it: money for the wallet, units for a property."""
@@ -413,7 +415,15 @@ class EstateDocView(BaseView):
         doc = next((d for d in docs if d.get("id") == request.query_params.get("doc")), None)
         if doc is None:
             return HTMLResponse("Not found", status_code=404)
-        return _serve(doc, inline=request.query_params.get("inline") == "1")
+        resp = _serve(doc, inline=request.query_params.get("inline") == "1")
+        if resp.status_code == 200:
+            await audit_read(
+                request,
+                kind="estate_claim",
+                entity_id=claim_id,
+                detail={"document": doc.get("id"), "filename": doc.get("filename")},
+            )
+        return resp
 
     @expose("/estate-beneficiary-doc", methods=["GET"], identity="estate-beneficiary-doc")
     async def beneficiary_doc(self, request: Request):
@@ -429,7 +439,15 @@ class EstateDocView(BaseView):
         doc = next((d for d in docs if d.get("id") == request.query_params.get("doc")), None)
         if doc is None:
             return HTMLResponse("Not found", status_code=404)
-        return _serve(doc, inline=request.query_params.get("inline") == "1")
+        resp = _serve(doc, inline=request.query_params.get("inline") == "1")
+        if resp.status_code == 200:
+            await audit_read(
+                request,
+                kind="estate_beneficiary",
+                entity_id=beneficiary_id,
+                detail={"document": doc.get("id"), "filename": doc.get("filename")},
+            )
+        return resp
 
 
 ESTATE_VIEWS = (EstateClaimsView, EstateDocView)

@@ -43,7 +43,8 @@ BADGE = {
 }
 
 _CSS = (
-    _STYLE + """ .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:14px}
+    _STYLE
+    + """ .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:14px}
  .filters>div{min-width:150px} .num{text-align:right;white-space:nowrap} table td{font-size:13px}
  .kv{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;font-size:14px} .kv div:nth-child(odd){color:#6b726c}
  .acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}

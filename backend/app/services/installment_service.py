@@ -500,6 +500,7 @@ def _ledger_move(
     reasons: tuple[str, str],
     fee_rate: decimal.Decimal,
     ref_id: uuid.UUID | None,
+    source: tuple[str, uuid.UUID],
 ) -> None:
     """The units vested so far change hands (Σ per property conserved)."""
     if units <= 0:
@@ -513,6 +514,8 @@ def _ledger_move(
             unit_price=price,
             reason=reasons[0],
             ref_id=ref_id,
+            source_type=source[0],
+            source_id=source[1],
         )
     )
     session.add(
@@ -525,6 +528,8 @@ def _ledger_move(
             reason=reasons[1],
             fee_rate=fee_rate,
             ref_id=ref_id,
+            source_type=source[0],
+            source_id=source[1],
         )
     )
 
@@ -540,6 +545,7 @@ async def split_plan(
     ledger_price: decimal.Decimal,
     reasons: tuple[str, str],
     ref_id: uuid.UUID | None = None,
+    source: tuple[str, uuid.UUID],
     actor_id: uuid.UUID | None = None,
 ) -> tuple[InstallmentPlan, list[InstallmentPayment]]:
     """Take ``units`` of a running plan out of it, as a new plan in ``to_user_id``'s name.
@@ -637,6 +643,7 @@ async def split_plan(
         reasons=reasons,
         fee_rate=fee_rate,
         ref_id=ref_id,
+        source=source,
     )
     await session.flush()
     await write_audit(
@@ -669,6 +676,7 @@ async def hand_over_plan(
     ledger_price: decimal.Decimal,
     reasons: tuple[str, str],
     ref_id: uuid.UUID | None = None,
+    source: tuple[str, uuid.UUID],
     actor_id: uuid.UUID | None = None,
 ) -> InstallmentPlan:
     """The whole running plan becomes ``to_user_id``'s (a liquidity provider, or the recipient
@@ -697,6 +705,7 @@ async def hand_over_plan(
         reasons=reasons,
         fee_rate=fee_rate,
         ref_id=ref_id,
+        source=source,
     )
     plan.investor_id = to_user_id
     plan.management_fee_rate = fee_rate
@@ -737,6 +746,7 @@ async def take_plan_units(
     ledger_price: decimal.Decimal,
     reasons: tuple[str, str],
     ref_id: uuid.UUID | None = None,
+    source: tuple[str, uuid.UUID],
     actor_id: uuid.UUID | None = None,
 ) -> InstallmentPlan:
     """``units`` of the plan change hands: all of them hand the plan over, fewer split it.
@@ -751,6 +761,7 @@ async def take_plan_units(
             ledger_price=ledger_price,
             reasons=reasons,
             ref_id=ref_id,
+            source=source,
             actor_id=actor_id,
         )
     child, _ = await split_plan(
@@ -763,6 +774,7 @@ async def take_plan_units(
         ledger_price=ledger_price,
         reasons=reasons,
         ref_id=ref_id,
+        source=source,
         actor_id=actor_id,
     )
     return child
@@ -1111,6 +1123,8 @@ async def _charge_payment(
             session,
             user_id=plan.investor_id,
             reference_id=plan.id,
+            source_type="installment_payment",
+            source_id=payment.id,
             line_items=line_items,
             actor_id=plan.investor_id,
         )
@@ -1143,6 +1157,8 @@ async def _charge_payment(
                 units=payment.vest_units,
                 unit_price=vest_price,
                 reason="installment_vest",
+                source_type="installment_payment",
+                source_id=payment.id,
                 fee_rate=plan.management_fee_rate,  # Decision-2: consented rate
             )
         )
@@ -1194,6 +1210,8 @@ async def _charge_payment(
                     units=short,
                     unit_price=vest_price,
                     reason="installment_vest",
+                    source_type="installment_payment",
+                    source_id=payment.id,
                     fee_rate=plan.management_fee_rate,
                 )
             )
@@ -1363,6 +1381,8 @@ async def _refund_down_payment(
         user_id=user_id,
         amount=captured,
         reference_id=payment.id,
+        source_type="payment",
+        source_id=payment.id,
         tx_type=TransactionType.deposit,
         description="Refund — installment plan could not start",
     )

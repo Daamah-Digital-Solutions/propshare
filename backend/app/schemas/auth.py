@@ -15,6 +15,9 @@ class RegisterIn(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
     referral_code: str | None = None
+    # ISO alpha-2; optional here so an older cached page can still sign up (it is then
+    # asked once after sign-in). The sign-up form requires it.
+    country_of_residence: str | None = Field(default=None, max_length=8)
 
 
 class LoginIn(BaseModel):
@@ -49,6 +52,9 @@ class MeOut(BaseModel):
     active_role: str | None
     kyc_status: str
     wallet: WalletSummary
+    country_of_residence: str | None = None
+    # true while the account has no country and was never asked: the site asks once
+    residence_prompt: bool = False
 
 
 class SwitchRoleIn(BaseModel):
@@ -176,3 +182,9 @@ class MfaDisableIn(BaseModel):
 
 class MfaRecoveryCodesOut(BaseModel):
     recovery_codes: list[str]
+
+
+class ResidenceIn(BaseModel):
+    """The country question's answer: an ISO alpha-2 code, or null to put it aside."""
+
+    country: str | None = Field(default=None, max_length=8)

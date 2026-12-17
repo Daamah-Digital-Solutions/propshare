@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import ChatWidget from "@/components/chat/ChatWidget";
 import AssistantWidget from "@/components/assistant/AssistantWidget";
 import { useAuth } from "@/contexts/AuthContext";
@@ -19,6 +20,8 @@ const SAY_WHY = new Set(["SIGN_IN_REQUIRED", "VISITOR_KEY_REQUIRED", "DAILY_CAP"
 export function AssistantMount() {
   const { isAuthenticated, isLoading } = useAuth();
   const [status, setStatus] = useState<AssistantStatus | null | undefined>(undefined);
+  // the member assistant stays out of the staff Control Center
+  const staffArea = useLocation().pathname.startsWith("/control-center");
 
   useEffect(() => {
     if (!ASSISTANT_V2_FLAG || isLoading) return;
@@ -36,6 +39,7 @@ export function AssistantMount() {
     };
   }, [isAuthenticated, isLoading]);
 
+  if (staffArea) return null;
   if (!ASSISTANT_V2_FLAG) return <ChatWidget />;
   if (!status) return null; // deciding, or unreachable: no chat rather than a different one
   if (status.enabled || (isAuthenticated && status.consent_required)) {

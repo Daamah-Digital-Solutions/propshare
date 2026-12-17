@@ -23,6 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import APPROVAL_ROLES, SELF_SERVE_ROLES, get_settings
+from app.core.countries import country_code
 from app.core.errors import AppError
 from app.core.security import (
     create_access_token,
@@ -92,11 +93,15 @@ async def register(
     full_name: str | None,
     phone: str | None,
     referral_code: str | None = None,
+    country_of_residence: str | None = None,
 ) -> User:
     if await get_user_by_email(session, email):
         raise AppError(
             "EMAIL_EXISTS", "An account with this email already exists.", status_code=409
         )
+
+    # validated before anything is written: a bad code fails the sign-up cleanly
+    residence = country_code(country_of_residence) if country_of_residence else None
 
     user = User(
         email=email,
@@ -104,6 +109,9 @@ async def register(
         full_name=full_name,
         phone=phone,
         active_role=AppRole.investor,  # default role for a new account
+        signup_source="email",
+        country_of_residence=residence,
+        residence_asked_at=_utcnow() if residence else None,
     )
     session.add(user)
     await session.flush()  # assign user.id
@@ -146,6 +154,36 @@ async def _provision_new_user(session: AsyncSession, user: User) -> None:
     session.add(KycVerification(user_id=user.id, status="pending"))
 
 
+def residence_prompt(user: User) -> bool:
+    """True while an account has no country of residence and was never asked for one: the
+    site then asks once, after sign-in."""
+    return user.country_of_residence is None and user.residence_asked_at is None
+
+
+async def set_residence(session: AsyncSession, *, user: User, country: str | None) -> None:
+    """The holder's answer to the country question. A country is stored as its ISO code; no
+    country means the question was put aside. Either way it is not asked again, and the
+    holder can still give or change it from the profile page."""
+    from app.core.audit import write_audit
+
+    code = country_code(country) if country else None
+    before = user.country_of_residence
+    if code is not None:
+        user.country_of_residence = code
+    if user.residence_asked_at is None:
+        user.residence_asked_at = _utcnow()
+    if code is not None and code != before:
+        await write_audit(
+            session,
+            action="user.residence_set",
+            entity_type="user",
+            entity_id=str(user.id),
+            actor_id=user.id,
+            before={"country_of_residence": before},
+            after={"country_of_residence": code},
+        )
+
+
 async def _resolve_referral(session: AsyncSession, referral_code: str | None) -> uuid.UUID | None:
     """Phase 1 captures attribution only; broker validation + commissions are Phase 11."""
     if not referral_code:
@@ -179,15 +217,20 @@ async def issue_tokens(
     *,
     user_agent: str | None = None,
     ip: str | None = None,
+    mfa_at: dt.datetime | None = None,
 ) -> tuple[str, str, dt.datetime]:
     """Return (access_token, raw_refresh_token, refresh_expires_at). Never for a closed
-    account, whichever way the sign-in came (password, refresh, provider, second factor)."""
+    account, whichever way the sign-in came (password, refresh, provider, second factor).
+    ``mfa_at``: when this session passed the second step; the refresh token keeps it, so a
+    refreshed session still counts as passed and an older one never does."""
     account_service.ensure_open(user)
     settings = get_settings()
     roles = await get_roles(session, user.id)
     active = str(user.active_role) if user.active_role is not None else None
 
-    access = create_access_token(user_id=str(user.id), roles=roles, active_role=active)
+    access = create_access_token(
+        user_id=str(user.id), roles=roles, active_role=active, mfa_at=mfa_at
+    )
 
     raw_refresh = new_opaque_token()
     expires_at = _utcnow() + dt.timedelta(seconds=settings.refresh_token_ttl_seconds)
@@ -198,6 +241,7 @@ async def issue_tokens(
             expires_at=expires_at,
             user_agent=user_agent,
             ip=ip,
+            mfa_at=mfa_at,
         )
     )
     return access, raw_refresh, expires_at
@@ -219,7 +263,9 @@ async def rotate_refresh(
     user = await session.get(User, row.user_id)
     if user is None:
         raise AppError("TOKEN_INVALID", "Invalid refresh token", status_code=401)
-    access, new_refresh, exp = await issue_tokens(session, user, user_agent=user_agent, ip=ip)
+    access, new_refresh, exp = await issue_tokens(
+        session, user, user_agent=user_agent, ip=ip, mfa_at=row.mfa_at
+    )
     return user, access, new_refresh, exp
 
 
@@ -716,6 +762,7 @@ async def provision_panel_user(
             full_name=full_name,
             active_role=AppRole.investor,
             email_verified=True,  # staff-provisioned: the address is known to the operator
+            signup_source="staff",
         )
         session.add(user)
         await session.flush()
@@ -785,6 +832,7 @@ async def oauth_upsert(
             email=email,
             full_name=full_name,
             email_verified=True,  # provider already verified the email
+            signup_source=provider,
             active_role=AppRole.investor,
         )
         session.add(user)

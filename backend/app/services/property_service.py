@@ -14,7 +14,6 @@ from __future__ import annotations
 import datetime
 import logging
 import re
-import unicodedata
 import uuid
 from decimal import Decimal
 
@@ -26,6 +25,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.audit import write_audit
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.core.slugs import developer_slug  # noqa: F401 - re-exported for its callers
 from app.models import Investment, Property
 from app.models.base import InvestmentStatus, PropertyStatus
 from app.models.identity import User
@@ -70,17 +70,12 @@ def _developer_name(prop: Property, owner_names: dict[uuid.UUID, str | None]) ->
     return None
 
 
-def developer_slug(name: str | None) -> str | None:
-    """URL key of a developer profile, derived from the developer name every listing shows.
-
-    Unicode-aware so an Arabic company name keeps its letters instead of collapsing to "".
-    The same function builds the link on the property page and resolves the profile, so the
-    two can never disagree."""
-    if not name:
-        return None
-    norm = unicodedata.normalize("NFKC", name).casefold()
-    slug = re.sub(r"[^\w]+", "-", norm, flags=re.UNICODE).replace("_", "-").strip("-")
-    return slug[:80] or None
+def approved_value(prop: Property) -> tuple[Decimal | None, bool]:
+    """DF-12: the property's approved value, and whether the team approved it. Until a value is
+    approved the listing's own total_value stands in, with ``False``."""
+    if prop.approved_value is not None:
+        return prop.approved_value, True
+    return prop.total_value, False
 
 
 def serialize_summary(prop: Property, owner_names: dict[uuid.UUID, str | None]) -> dict:
@@ -439,6 +434,14 @@ validate_model = _validate_model
 
 
 # --- Owner writes ---------------------------------------------------------- #
+def _without_staff_keys(content):
+    """What an owner sends never sets ``sample`` (a sample listing refuses money and is test
+    data, DF-02): only staff decide that, in the Listing Editor."""
+    if isinstance(content, dict):
+        content = {k: v for k, v in content.items() if k != "sample"}
+    return content
+
+
 async def create(session: AsyncSession, *, owner_id: uuid.UUID, data: dict) -> Property:
     model = _validate_model(data.get("model") or "ready-income")
     prop = Property(
@@ -466,7 +469,7 @@ async def create(session: AsyncSession, *, owner_id: uuid.UUID, data: dict) -> P
         spv_registration=data.get("spv_registration"),
         legal_structure=data.get("legal_structure"),
         images=data.get("images") or [],
-        content=listing_translation.public_content(data.get("content")),
+        content=_without_staff_keys(listing_translation.public_content(data.get("content"))),
         funded_amount=0,
         funding_progress=0,
         investors_count=0,
@@ -528,9 +531,12 @@ async def update(
     if isinstance(data.get("content"), dict):
         # what an owner sees has no stored versions, and saving it must not remove them
         kept = (prop.content or {}).get(listing_translation.KEY)
-        data["content"] = listing_translation.public_content(data["content"])
+        data["content"] = _without_staff_keys(listing_translation.public_content(data["content"]))
         if kept:
             data["content"][listing_translation.KEY] = kept
+        # staff marked it a sample listing (refuses money, test data): the owner keeps it as is
+        if isinstance(prop.content, dict) and "sample" in prop.content:
+            data["content"]["sample"] = prop.content["sample"]
     for field in _EDITABLE_FIELDS:
         if field in data and data[field] is not None:
             setattr(prop, field, data[field])

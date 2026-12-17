@@ -32,7 +32,7 @@ import decimal
 import uuid
 from collections.abc import Hashable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -272,6 +272,14 @@ def _check_inputs(
         raise AppError("INVALID_AMOUNT", "gross_pool must be positive.", status_code=422)
     if period_end < period_start:
         raise AppError("INVALID_PERIOD", "The period cannot end before it starts.", status_code=422)
+    # the holders are read at the end of the period's last day: a period still running would
+    # pay today's holders and leave out the rest of it, and could not be run again (period_key)
+    if period_end > dt.datetime.now(dt.UTC).date():
+        raise AppError(
+            "PERIOD_NOT_ENDED",
+            "This period has not ended yet: distribute it from its last day on.",
+            status_code=422,
+        )
 
 
 def period_days(period_start: dt.date, period_end: dt.date) -> int:
@@ -468,12 +476,15 @@ async def run_distribution(
 
     for uid, units, gross, fee, net in lines:  # sorted by user_id -> wallet lock order
         txn_id: uuid.UUID | None = None
+        item_id = uuid.uuid4()  # the wallet entry names the item row below
         if net > 0:
             wallet = await wallet_service.credit(
                 session,
                 user_id=uid,
                 amount=net,
                 reference_id=distribution.id,
+                source_type="distribution_item",
+                source_id=item_id,
                 tx_type=TransactionType.return_,
                 description=f"Return — {prop.title} ({period_key})",
             )
@@ -481,13 +492,13 @@ async def run_distribution(
             # the wallet entry that paid this line (one per investor per distribution)
             txn_id = await session.scalar(
                 select(Transaction.id).where(
-                    Transaction.reference_id == distribution.id,
-                    Transaction.user_id == uid,
-                    Transaction.type == TransactionType.return_,
+                    Transaction.source_type == "distribution_item",
+                    Transaction.source_id == item_id,
                 )
             )
 
         item = DistributionItem(
+            id=item_id,
             distribution_id=distribution.id,
             user_id=uid,
             units=units,
@@ -498,7 +509,15 @@ async def run_distribution(
         )
         session.add(item)
         if net > 0:
-            await _allocate_family(session, distribution.id, uid, net, property_id, units)
+            await _allocate_family(
+                session,
+                distribution.id,
+                uid,
+                net,
+                property_id,
+                units,
+                cutoff=record_cutoff(period_end),
+            )
         total_net += net
         total_fee += fee
 
@@ -551,6 +570,8 @@ async def _allocate_family(
     holder_net: decimal.Decimal,
     property_id: uuid.UUID,
     holder_units: int,
+    *,
+    cutoff: dt.datetime,
 ) -> None:
     """Record-only family split (Phase 10, no-double-count §3): of the holder's net for
     THIS property, only the **PENDING fraction** is recorded to not-yet-registered
@@ -559,7 +580,11 @@ async def _allocate_family(
 
     ``recorded = holder_net × pending_total / holder_units`` (pending_total ≤ holder_units
     by the §2 invariant), split among pending recipients by their per-property pending
-    units (Hamilton, exact). Money stays in the holder's wallet (already credited)."""
+    units (Hamilton, exact). Money stays in the holder's wallet (already credited).
+
+    Read at ``cutoff``, like the holder's units: an allocation counts when it was made before
+    the period ended and had not become the member's own units by then (it may have since).
+    A cancelled allocation never counts: the holder took it back, the member never had it."""
     if holder_units <= 0:
         return
     group = (
@@ -574,7 +599,9 @@ async def _allocate_family(
         .where(
             FamilyMember.user_id == holder_id,
             FamilyTransfer.property_id == property_id,
-            FamilyTransfer.status == "pending",
+            FamilyTransfer.status.in_(("pending", "completed")),
+            FamilyTransfer.created_at < cutoff,
+            or_(FamilyTransfer.materialized_at.is_(None), FamilyTransfer.materialized_at >= cutoff),
         )
         .group_by(FamilyTransfer.to_member_id)
     )

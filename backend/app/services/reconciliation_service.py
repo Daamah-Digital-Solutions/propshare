@@ -13,6 +13,8 @@ Invariants checked:
   4. ownership_nonneg      no (user, property) holds negative net units
   5. family_pending        Σ pending family transfers ≤ holder's net holding (per property)
   6. distribution_split    Σ(item.net + item.management_fee) == distribution.gross_pool
+  7. distribution_paid     every line with a net amount keeps the ``return`` entry that paid
+                           it: same member, same amount (Control Center DF-15)
 """
 
 from __future__ import annotations
@@ -90,6 +92,15 @@ _CHECKS: dict[str, str] = {
         LEFT JOIN distribution_items di ON di.distribution_id = d.id
         GROUP BY d.id, d.gross_pool
         HAVING d.gross_pool <> COALESCE(SUM(di.net_amount + di.management_fee), 0)
+    """,
+    "distribution_paid": """
+        SELECT di.id::text AS item_id, di.distribution_id::text AS distribution_id,
+               di.net_amount::text AS net_amount, t.amount::text AS paid
+        FROM distribution_items di
+        LEFT JOIN transactions t ON t.id = di.transaction_id
+        WHERE di.net_amount > 0
+          AND (t.id IS NULL OR t.type <> 'return' OR t.user_id <> di.user_id
+               OR t.amount <> di.net_amount)
     """,
 }
 

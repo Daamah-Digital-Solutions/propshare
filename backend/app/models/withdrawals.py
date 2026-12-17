@@ -16,6 +16,7 @@ import uuid
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Numeric,
@@ -33,7 +34,13 @@ _NOW = func.now()
 
 class Withdrawal(Base):
     __tablename__ = "withdrawals"
-    __table_args__ = (UniqueConstraint("idempotency_key", name="withdrawals_idempotency_key_key"),)
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="withdrawals_idempotency_key_key"),
+        CheckConstraint(
+            "bank_account_id IS NULL OR crypto_wallet_id IS NULL",
+            name="withdrawals_one_payout_account",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
@@ -48,6 +55,14 @@ class Withdrawal(Base):
     fee: Mapped[decimal.Decimal] = mapped_column(Numeric(15, 2), nullable=False, server_default="0")
     provider: Mapped[str] = mapped_column(Text, nullable=False)  # stripe | nowpayments
     destination: Mapped[object] = mapped_column(JSONB, nullable=False, server_default="{}")
+    # 0063 (DF-20): the saved account ``destination`` was copied from (a manual payout), if the
+    # member has not deleted it since. The copy above stays what is paid to.
+    bank_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("user_bank_accounts.id", ondelete="SET NULL"), index=True
+    )
+    crypto_wallet_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("user_crypto_wallets.id", ondelete="SET NULL"), index=True
+    )
     # pending_review | approved | processing | completed | failed | returned | rejected
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending_review")
     idempotency_key: Mapped[str | None] = mapped_column(Text)

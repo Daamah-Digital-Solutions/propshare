@@ -102,9 +102,7 @@ async def _withdraw(client, token, amount, method, route="auto", **body_extra):
 
 
 def _row(db, wid: str):
-    return db(
-        "SELECT status, provider, provider_payout_id FROM withdrawals WHERE id=:i", i=wid
-    )[0]
+    return db("SELECT status, provider, provider_payout_id FROM withdrawals WHERE id=:i", i=wid)[0]
 
 
 # --- the owner's shape: bank automatic, crypto manual ----------------------- #
@@ -154,9 +152,13 @@ async def test_auto_bank_over_limit_still_reviewed(client, db, monkeypatch):
     status, provider, payout_id = _row(db, r.json()["withdrawal_id"])
     assert (status, provider, payout_id) == ("pending_review", "stripe", None)
     # the customer is told it is under review, not that it was sent
-    assert db(
-        "SELECT title FROM notifications WHERE user_id=:u ORDER BY created_at DESC LIMIT 1", u=uid
-    )[0][0] == "Withdrawal under review"
+    assert (
+        db(
+            "SELECT title FROM notifications WHERE user_id=:u ORDER BY created_at DESC LIMIT 1",
+            u=uid,
+        )[0][0]
+        == "Withdrawal under review"
+    )
 
 
 @pytest.mark.asyncio
@@ -215,9 +217,7 @@ async def test_payout_config_reports_each_method(client, db, monkeypatch):
     monkeypatch.setattr(s, "stripe_webhook_secret", "whsec_t", raising=False)
     tok = await _verified(client, db, "cfg@w.com")
 
-    r = await client.get(
-        "/api/v1/wallet/payout-config", headers={"Authorization": f"Bearer {tok}"}
-    )
+    r = await client.get("/api/v1/wallet/payout-config", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["auto_approve_limit"] == "5000"
@@ -280,9 +280,13 @@ async def test_stripe_balance_shortfall_queues_for_admin_instead_of_failing(
     # the hold is intact: spendable down, pending up, nothing lost
     bal, pend = db("SELECT balance, pending_balance FROM wallets WHERE user_id=:u", u=uid)[0]
     assert (float(bal), float(pend)) == (400.0, 100.0)
-    assert db(
-        "SELECT action FROM audit_log WHERE entity_id=:i ORDER BY created_at DESC LIMIT 1", i=wid
-    )[0][0] == "withdrawal.submit_deferred"
+    assert (
+        db(
+            "SELECT action FROM audit_log WHERE entity_id=:i ORDER BY created_at DESC LIMIT 1",
+            i=wid,
+        )[0][0]
+        == "withdrawal.submit_deferred"
+    )
 
 
 @pytest.mark.asyncio
@@ -463,9 +467,7 @@ async def test_payout_config_publishes_instant_readiness(client, db, monkeypatch
     _stripe_ready(monkeypatch, db, uid)
     _instant_card(monkeypatch)
 
-    r = await client.get(
-        "/api/v1/wallet/payout-config", headers={"Authorization": f"Bearer {tok}"}
-    )
+    r = await client.get("/api/v1/wallet/payout-config", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 200, r.text
     inst = r.json()["instant"]
     assert inst["available"] is True
@@ -574,9 +576,7 @@ async def test_a_payout_only_matches_the_investors_own_stripe_account(client, db
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("etype", ["payout.paid", "payout.failed"])
-async def test_a_row_still_processing_completes_on_its_card_payout(
-    client, db, monkeypatch, etype
-):
+async def test_a_row_still_processing_completes_on_its_card_payout(client, db, monkeypatch, etype):
     """Withdrawals submitted before a transfer counted as final can still be 'processing'.
     Whatever their card payout did, the transfer had already paid them: never a refund."""
     _instant_on(db)

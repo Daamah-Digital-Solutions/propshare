@@ -12,6 +12,7 @@ one email per sweep with the new cases.
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from typing import Any
 
 from sqlalchemy import select
@@ -19,7 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
 from app.core.config import get_settings
-from app.models import EmailOutbox, Payment, SupportTicket, SupportTicketMessage, UserRole
+from app.models import (
+    EmailOutbox,
+    InstallmentPayment,
+    InstallmentPlan,
+    Investment,
+    Payment,
+    SupportTicket,
+    SupportTicketMessage,
+    Transaction,
+    UserRole,
+    Withdrawal,
+)
+from app.models.base import InvestmentStatus
 from app.services import (
     manual_deposit_service,
     notification_service,
@@ -30,6 +43,33 @@ from app.services import (
 )
 
 OPEN = ("open", "in_progress", "waiting_user")
+
+# DF-16: the record a case is about, from the id its context keeps (as in alembic/0062)
+_LINKS = (
+    ("payment_id", "payment"),
+    ("withdrawal_id", "withdrawal"),
+    ("installment_payment_id", "installment_payment"),
+)
+# the new cases look back this far only: the first sweep after release does not flood the queue
+# with old, long-settled rows (a failed payout's money is already back in the wallet)
+LOOKBACK_DAYS = 30
+# a succeeded payment is judged once it is this old (``payments.updated_at`` is never kept up
+# to date, so ages count from ``created_at``; a slow crypto invoice gets the longer window)
+UNLINKED_PAYMENT_DAYS = 90
+UNLINKED_PAYMENT_SETTLE = dt.timedelta(hours=1)
+
+
+def link_of(context: dict[str, Any]) -> tuple[str | None, uuid.UUID | None, str | None]:
+    """(linked_type, linked_id, linked_ref) of a case, from its context."""
+    for key, kind in _LINKS:
+        if context.get(key):
+            try:
+                return kind, uuid.UUID(str(context[key])), None
+            except ValueError:
+                continue
+    if context.get("check"):
+        return "reconciliation_check", None, str(context["check"])
+    return None, None, None
 
 
 async def _open_keys(session: AsyncSession) -> set[str]:
@@ -53,8 +93,12 @@ async def _open_case(
     summary: str,
     context: dict[str, Any],
 ) -> SupportTicket:
+    linked_type, linked_id, linked_ref = link_of(context)
     ticket = SupportTicket(
         kind="ops_case",
+        linked_type=linked_type,
+        linked_id=linked_id,
+        linked_ref=linked_ref,
         user_id=None,
         category=category,
         priority=priority,
@@ -90,14 +134,14 @@ async def card_payment_stale_hours(session: AsyncSession) -> int:
     return int(await settings_service.get_setting(session, "ops_payment_stale_hours") or 25)
 
 
-async def _payment_case_keys(session: AsyncSession) -> set[str]:
-    """Every stuck-payment case ever opened, open or closed: a payment gets ONE case. Once staff
-    close it (checked, or an abandoned checkout) the hourly sweep does not open it again."""
+async def _payment_case_keys(session: AsyncSession, prefix: str = "provider_payment:") -> set[str]:
+    """Every case of a kind ever opened, open or closed: a payment (or a failed payout, a late
+    installment...) gets ONE case. Once staff close it the hourly sweep does not open it again."""
     rows = (
         await session.execute(
             select(SupportTicket.context).where(
                 SupportTicket.kind == "ops_case",
-                SupportTicket.context["case_key"].astext.like("provider_payment:%"),
+                SupportTicket.context["case_key"].astext.like(f"{prefix}%"),
             )
         )
     ).all()
@@ -266,12 +310,173 @@ async def sweep(session: AsyncSession, *, now: dt.datetime | None = None) -> dic
         )
         seen_keys.add(key)
 
+    new += await _late_installments(session, now=now, hours=hours)
+    new += await _failed_payouts(session, now=now)
+    new += await _unlinked_payments(session, now=now)
+
     await _announce(session, new)
     return {
         "opened": len(new),
         "drift_checks_failing": sum(1 for c in report["checks"] if c["drift_count"]),
         "stale_hours": hours,
     }
+
+
+async def _late_installments(
+    session: AsyncSession, *, now: dt.datetime, hours: int
+) -> list[SupportTicket]:
+    """DF-16: an installment of an active plan still unpaid ``ops_stale_hours`` after its due
+    day (due in the last ``LOOKBACK_DAYS`` days). One case per installment, ever."""
+    seen = await _payment_case_keys(session, "installment:")
+    cutoff = (now - dt.timedelta(hours=hours)).date()
+    oldest = now.date() - dt.timedelta(days=LOOKBACK_DAYS)
+    rows = (
+        await session.execute(
+            select(InstallmentPayment, InstallmentPlan)
+            .join(InstallmentPlan, InstallmentPlan.id == InstallmentPayment.plan_id)
+            .where(
+                InstallmentPlan.status == "active",
+                InstallmentPayment.status != "paid",
+                InstallmentPayment.due_date < cutoff,
+                InstallmentPayment.due_date >= oldest,
+            )
+            .order_by(InstallmentPayment.due_date)
+        )
+    ).all()
+    new: list[SupportTicket] = []
+    for pay, plan in rows:
+        key = f"installment:{pay.id}"
+        if key in seen:
+            continue
+        days = (now.date() - pay.due_date).days
+        new.append(
+            await _open_case(
+                session,
+                case_key=key,
+                category="installments",
+                priority="normal",
+                subject=f"Installment {days} day(s) overdue",
+                summary=(
+                    f"Installment {pay.seq} of plan {plan.id} ({pay.total_amount} USD, due "
+                    f"{pay.due_date.isoformat()}) is still unpaid. Follow it up with the "
+                    "member under Installment Plans."
+                ),
+                context={
+                    "installment_payment_id": str(pay.id),
+                    "plan_id": str(plan.id),
+                    "days_overdue": days,
+                },
+            )
+        )
+        seen.add(key)
+    return new
+
+
+async def _failed_payouts(session: AsyncSession, *, now: dt.datetime) -> list[SupportTicket]:
+    """DF-16: a withdrawal the payout provider failed (in the last ``LOOKBACK_DAYS`` days). Its
+    money went back to the wallet; the case is for the payout path itself. A withdrawal the team
+    marked failed by hand (``reviewed_by`` set) is their own decision and opens nothing. One
+    case per withdrawal, ever."""
+    seen = await _payment_case_keys(session, "payout_failed:")
+    rows = (
+        (
+            await session.execute(
+                select(Withdrawal)
+                .where(
+                    Withdrawal.status == "failed",
+                    Withdrawal.reviewed_by.is_(None),
+                    Withdrawal.updated_at >= now - dt.timedelta(days=LOOKBACK_DAYS),
+                )
+                .order_by(Withdrawal.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    new: list[SupportTicket] = []
+    for w in rows:
+        key = f"payout_failed:{w.id}"
+        if key in seen:
+            continue
+        new.append(
+            await _open_case(
+                session,
+                case_key=key,
+                category="withdrawals",
+                priority="normal",
+                subject="Withdrawal payout failed",
+                summary=(
+                    f"The {w.provider} {w.method} payout of withdrawal {w.reference or w.id} "
+                    f"({w.amount} USD) failed"
+                    f"{': ' + w.failure_reason if w.failure_reason else ''}. The money is back in "
+                    "the member's wallet; check the payout path and the member's details."
+                ),
+                context={"withdrawal_id": str(w.id), "status": w.status},
+            )
+        )
+        seen.add(key)
+    return new
+
+
+async def _unlinked_payments(session: AsyncSession, *, now: dt.datetime) -> list[SupportTicket]:
+    """DF-16: a payment that succeeded but left no result: no wallet entry of its own (a deposit,
+    a refund), no investment it paid for, no installment plan it started (and still running or
+    done). Payments made in the last ``UNLINKED_PAYMENT_DAYS`` days and at least an hour old.
+    One case each, ever."""
+    seen = await _payment_case_keys(session, "payment_unlinked:")
+    credited = select(Transaction.id).where(
+        Transaction.source_type == "payment", Transaction.source_id == Payment.id
+    )
+    bought = select(Investment.id).where(
+        Investment.id == Payment.related_investment_id,
+        Investment.status.in_(
+            (InvestmentStatus.confirmed, InvestmentStatus.active, InvestmentStatus.completed)
+        ),
+    )
+    started = select(InstallmentPlan.id).where(
+        InstallmentPlan.id == Payment.related_plan_id,
+        InstallmentPlan.status.in_(("active", "completed")),
+    )
+    rows = (
+        (
+            await session.execute(
+                select(Payment)
+                .where(
+                    Payment.status == "succeeded",
+                    Payment.created_at >= now - dt.timedelta(days=UNLINKED_PAYMENT_DAYS),
+                    Payment.created_at < now - UNLINKED_PAYMENT_SETTLE,
+                    ~credited.exists(),
+                    ~bought.exists(),
+                    ~started.exists(),
+                )
+                .order_by(Payment.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    new: list[SupportTicket] = []
+    for p in rows:
+        key = f"payment_unlinked:{p.id}"
+        if key in seen:
+            continue
+        new.append(
+            await _open_case(
+                session,
+                case_key=key,
+                category="payments",
+                priority="high",
+                subject="Payment received but not applied",
+                summary=(
+                    f"A {p.provider} {p.purpose} payment of {p.amount_captured or p.amount} "
+                    f"{p.currency} succeeded but credited no wallet, bought nothing and started "
+                    "no plan. Check it under Payments before the member asks."
+                ),
+                context={"payment_id": str(p.id), "purpose": p.purpose},
+            )
+        )
+        seen.add(key)
+    return new
 
 
 async def _announce(session: AsyncSession, new: list[SupportTicket]) -> None:

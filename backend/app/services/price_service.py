@@ -271,7 +271,9 @@ async def record_price(
         created_by=actor_id,
         # the time AFTER the listing's lock was taken (not the transaction's start, which is
         # the column default): two changes recorded at once keep the order they happened in
-        created_at=_utcnow(),
+        created_at=(recorded := _utcnow()),
+        # DF-13: a price applies from when it is recorded
+        effective_from=recorded,
     )
     session.add(row)
     if prop.launch_price is None:

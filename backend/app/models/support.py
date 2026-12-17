@@ -60,6 +60,15 @@ class SupportTicket(Base):
     )
     resolved_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     csat: Mapped[int | None] = mapped_column(SmallInteger)
+    # 0062 (DF-16): the record the ticket is about (an id, or a name such as a reconciliation
+    # check), who has it since when, and what was done about it
+    linked_type: Mapped[str | None] = mapped_column(Text)
+    linked_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    linked_ref: Mapped[str | None] = mapped_column(Text)
+    assigned_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    action_taken: Mapped[str | None] = mapped_column(Text)
+    # fixed | no_action_needed | refunded | reversed | duplicate | other
+    outcome: Mapped[str | None] = mapped_column(Text)
 
 
 class SupportTicketMessage(Base):

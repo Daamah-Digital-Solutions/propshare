@@ -12,6 +12,8 @@ and credentials), with ``_test`` appended to the database name.
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import os
 import pathlib
 import subprocess
@@ -146,9 +148,190 @@ def _clean(_sync_engine):
         ).all()
         names = ", ".join(f'"{r[0]}"' for r in rows)
         if names:
+            # the audit log refuses TRUNCATE unless the transaction says it is meant (0068)
+            c.execute(text("SET LOCAL capimax.audit_truncate = 'allowed'"))
             c.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+            # reference data a migration seeds, as on a live database (DF-18 staff roles)
+            _migration("0066").seed(c)
+            # the records sections' roles, lists, providers and required documents (0076, 0080)
+            _migration("0076").seed(c)
+            _migration("0080").seed(c)
             c.commit()
     yield
+    _assert_sources_resolve(_sync_engine)
+
+
+def _assert_sources_resolve(sync_engine) -> None:
+    """DF-03 / DF-04, checked after every database test, for wallet entries (``transactions``)
+    and unit movements (``ownership_ledger``): each row that names its source points at a row
+    that exists in that source's table, and the 0052 + 0053 backfills, run on the same rows
+    with their sources wiped (rolled back after), never name a different source than the live
+    code wrote. (Rows without a source are the ones tests insert by hand to fund a wallet or
+    grant units; nothing in app/ can write one.)"""
+    from app.core.sources import SOURCES, UNIT_SOURCES
+
+    tables = {"transactions": set(SOURCES), "ownership_ledger": set(UNIT_SOURCES)}
+    problems: list[str] = []
+    with sync_engine.connect() as c:
+        # first: the ledger checks below rewrite ledger sources (rolled back at the end)
+        problems += _certificate_sources(c)
+        problems += _withdrawal_accounts(c)
+        before = {}
+        for name, known in tables.items():
+            unknown = c.execute(
+                text(
+                    f"SELECT id, source_type FROM {name} WHERE source_type IS NOT NULL "
+                    "AND source_type <> ALL(:known)"
+                ),
+                {"known": sorted(known)},
+            ).all()
+            dangling = c.execute(
+                text(
+                    " UNION ALL ".join(
+                        f"SELECT r.id, r.source_type FROM {name} r "
+                        f"WHERE r.source_type = '{source}' AND NOT EXISTS "
+                        f"(SELECT 1 FROM {SOURCES[source]} x WHERE x.id = r.source_id)"
+                        for source in sorted(known)
+                    )
+                )
+            ).all()
+            if unknown:
+                problems.append(f"{name}: unknown source {unknown}")
+            if dangling:
+                problems.append(f"{name}: source row does not exist {dangling}")
+            before[name] = _sources(c, name)
+        if any(before.values()):
+            for name in tables:
+                c.execute(text(f"UPDATE {name} SET source_type = NULL, source_id = NULL"))
+            for sql in [*_migration("0052").BACKFILL, *_migration("0053").BACKFILL]:
+                c.execute(text(sql))
+            for name in tables:
+                after = _sources(c, name)
+                # a row left NULL reads "not known" (allowed); a different source is a bug
+                wrong = [(k, v, after[k]) for k, v in before[name].items() if after.get(k, v) != v]
+                if wrong:
+                    problems.append(f"{name}: backfill names another source {wrong}")
+        c.rollback()
+    assert not problems, "; ".join(problems)
+
+
+def _withdrawal_accounts(c) -> list[str]:
+    """DF-20: a withdrawal's saved payout account is the member's own, and its details are the
+    ones copied onto the withdrawal; the 0063 backfill, run on the same withdrawals with their
+    links wiped, never names a different account than the live code did (NULL is allowed)."""
+    problems: list[str] = []
+    wrong = c.execute(
+        text(
+            "SELECT w.id FROM withdrawals w "
+            "LEFT JOIN user_bank_accounts a ON a.id = w.bank_account_id "
+            "LEFT JOIN user_crypto_wallets k ON k.id = w.crypto_wallet_id "
+            "WHERE (a.id IS NOT NULL AND (a.user_id <> w.user_id "
+            "   OR a.iban IS DISTINCT FROM w.destination ->> 'iban' "
+            "   OR a.account_number IS DISTINCT FROM w.destination ->> 'account_number')) "
+            "OR (k.id IS NOT NULL AND (k.user_id <> w.user_id "
+            "   OR k.address IS DISTINCT FROM w.destination ->> 'address' "
+            "   OR k.network <> coalesce(w.destination ->> 'network', k.network)))"
+        )
+    ).all()
+    if wrong:
+        problems.append(f"withdrawals: saved account does not match the copy {wrong}")
+    live = {
+        r[0]: (r[1], r[2], r[3])
+        for r in c.execute(
+            text("SELECT id, bank_account_id, crypto_wallet_id, provider FROM withdrawals")
+        ).all()
+    }
+    if live:
+        c.execute(text("UPDATE withdrawals SET bank_account_id = NULL, crypto_wallet_id = NULL"))
+        for sql in _migration("0063").BACKFILL:
+            c.execute(text(sql))
+        again = {
+            r[0]: (r[1], r[2])
+            for r in c.execute(
+                text("SELECT id, bank_account_id, crypto_wallet_id FROM withdrawals")
+            ).all()
+        }
+        moved = [
+            (k, v, again.get(k))
+            for k, v in live.items()
+            if again.get(k) not in ((None, None), v[:2])
+            # only a manual withdrawal ever copies a saved account
+            or (v[2] != "manual" and again.get(k) != (None, None))
+        ]
+        if moved:
+            problems.append(f"withdrawals: backfill names another saved account {moved}")
+    return problems
+
+
+def _certificate_sources(c) -> list[str]:
+    """DF-14: a certificate names a unit movement of its own holding and carries that movement's
+    source; the 0061 backfill, run on the same certificates with their links wiped, never names
+    a different movement than the live code did (NULL, "not known", is allowed)."""
+    problems: list[str] = []
+    wrong = c.execute(
+        text(
+            "SELECT c.id FROM investment_certificates c JOIN ownership_ledger o "
+            "ON o.id = c.ledger_entry_id WHERE o.user_id <> c.user_id "
+            "OR o.property_id <> c.property_id "
+            "OR o.source_type IS DISTINCT FROM c.source_type "
+            "OR o.source_id IS DISTINCT FROM c.source_id"
+        )
+    ).all()
+    if wrong:
+        problems.append(f"investment_certificates: link does not match its movement {wrong}")
+    live = dict(
+        c.execute(
+            text(
+                "SELECT id, ledger_entry_id FROM investment_certificates "
+                "WHERE ledger_entry_id IS NOT NULL"
+            )
+        ).all()
+    )
+    if live:
+        c.execute(
+            text(
+                "UPDATE investment_certificates "
+                "SET ledger_entry_id = NULL, source_type = NULL, source_id = NULL"
+            )
+        )
+        for sql in _migration("0061").BACKFILL:
+            c.execute(text(sql))
+        again = dict(
+            c.execute(text("SELECT id, ledger_entry_id FROM investment_certificates")).all()
+        )
+        moved = [(k, v, again.get(k)) for k, v in live.items() if again.get(k) not in (None, v)]
+        if moved:
+            detail = c.execute(
+                text(
+                    "SELECT c.issued_at, o.id, o.created_at, o.units, o.reason, o.source_type "
+                    "FROM investment_certificates c JOIN ownership_ledger o "
+                    "ON o.user_id = c.user_id AND o.property_id = c.property_id "
+                    "WHERE c.id = ANY(:ids) ORDER BY o.created_at, o.id"
+                ),
+                {"ids": [m[0] for m in moved]},
+            ).all()
+            problems.append(
+                f"investment_certificates: backfill names another movement {moved} {detail}"
+            )
+    return problems
+
+
+def _sources(c, table: str) -> dict:
+    rows = c.execute(
+        text(f"SELECT id, source_type, source_id FROM {table} WHERE source_type IS NOT NULL")
+    )
+    return {r[0]: (r[1], r[2]) for r in rows}
+
+
+@functools.cache
+def _migration(revision: str):
+    folder = pathlib.Path(__file__).parents[2] / "alembic/versions"
+    path = next(folder.glob(f"{revision}_*.py"))
+    spec = importlib.util.spec_from_file_location(f"m{revision}_conftest", path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
 
 
 @pytest.fixture(autouse=True)

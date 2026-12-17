@@ -12,6 +12,7 @@ Reproduces the original bugs, then proves the fixes:
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -54,7 +55,8 @@ def _form(db, pid: str, **overrides) -> dict:
     """A complete SQLAdmin edit form for the property (all form_columns)."""
     row = db(
         "SELECT title, slug, model, property_type, location, total_value, unit_price, "
-        "total_units, minimum_investment FROM properties WHERE id=:i",
+        "total_units, minimum_investment, construction_status, project_id, approved_value, "
+        "content FROM properties WHERE id=:i",
         i=pid,
     )[0]
     data = {
@@ -67,7 +69,12 @@ def _form(db, pid: str, **overrides) -> dict:
         "unit_price": str(row[6]),
         "total_units": str(row[7]),
         "minimum_investment": str(row[8]),
-        "content": "{}",
+        "construction_status": row[9],
+        # what the real form posts back unchanged
+        "project": "" if row[10] is None else str(row[10]),
+        "approved_value": "" if row[11] is None else str(row[11]),
+        # the real form posts the listing's content back as it is
+        "content": json.dumps(row[12] or {}),
         "fees": "{}",
     }
     data.update({k: str(v) for k, v in overrides.items()})

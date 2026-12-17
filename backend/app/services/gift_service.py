@@ -203,6 +203,8 @@ async def schedule_gift(
             session,
             user_id=giver_id,
             reference_id=gift.id,
+            source_type="scheduled_gift",
+            source_id=gift.id,
             line_items=[(TransactionType.gift, amount, "Gift escrow — scheduled")],
             actor_id=giver_id,
         )
@@ -290,6 +292,8 @@ async def _give_back(
             user_id=gift.giver_id,
             amount=gift.amount,
             reference_id=gift.id,
+            source_type="scheduled_gift",
+            source_id=gift.id,
             tx_type=TransactionType.gift,
             description=(
                 "Gift cancelled — escrow refunded"
@@ -478,6 +482,8 @@ async def _execute_one(
                         session,
                         user_id=g.giver_id,
                         reference_id=g.id,
+                        source_type="scheduled_gift",
+                        source_id=g.id,
                         line_items=[(TransactionType.fee, fee, "Gift fee")],
                         actor_id=g.giver_id,
                     )
@@ -491,6 +497,8 @@ async def _execute_one(
                     units=-g.units,
                     unit_price=prop.unit_price,
                     reason="gift_transfer_out",
+                    source_type="scheduled_gift",
+                    source_id=g.id,
                 )
             )
             session.add(
@@ -501,6 +509,8 @@ async def _execute_one(
                     units=g.units,
                     unit_price=prop.unit_price,
                     reason="gift_transfer_in",
+                    source_type="scheduled_gift",
+                    source_id=g.id,
                     fee_rate=mgmt_rate,  # Decision-2: recipient carries the fee liability
                 )
             )
@@ -529,6 +539,8 @@ async def _execute_one(
             user_id=recipient_user_id,
             amount=g.amount,
             reference_id=g.id,
+            source_type="scheduled_gift",
+            source_id=g.id,
             tx_type=TransactionType.gift,
             description="Gift received",
             actor_id=g.giver_id,
@@ -598,6 +610,8 @@ async def _reenqueue(session: AsyncSession, g: ScheduledGift, *, now: dt.datetim
             session,
             user_id=g.giver_id,
             reference_id=new.id,
+            source_type="scheduled_gift",
+            source_id=new.id,
             line_items=[(TransactionType.gift, g.amount, "Gift escrow — recurring")],
             actor_id=g.giver_id,
         )
@@ -667,6 +681,8 @@ async def materialize_for_user(session: AsyncSession, *, user_id: uuid.UUID) -> 
                     units=-g.units,
                     unit_price=prop.unit_price,
                     reason="gift_transfer_out",
+                    source_type="scheduled_gift",
+                    source_id=g.id,
                 )
             )
             session.add(
@@ -677,6 +693,8 @@ async def materialize_for_user(session: AsyncSession, *, user_id: uuid.UUID) -> 
                     units=g.units,
                     unit_price=prop.unit_price,
                     reason="gift_transfer_in",
+                    source_type="scheduled_gift",
+                    source_id=g.id,
                     fee_rate=mgmt_rate,
                 )
             )
@@ -686,6 +704,8 @@ async def materialize_for_user(session: AsyncSession, *, user_id: uuid.UUID) -> 
                 user_id=user_id,
                 amount=g.amount,
                 reference_id=g.id,
+                source_type="scheduled_gift",
+                source_id=g.id,
                 tx_type=TransactionType.gift,
                 description="Gift received",
                 actor_id=g.giver_id,

@@ -604,6 +604,19 @@ async def _net_units(session: AsyncSession, user_id: uuid.UUID, property_id: uui
     return int(res.scalar_one() or 0)
 
 
+async def _last_movement(
+    session: AsyncSession, user_id: uuid.UUID, property_id: uuid.UUID
+) -> OwnershipLedger | None:
+    """DF-14: the holding's last unit movement (the event a new certificate follows). Ties on
+    the time go to the highest id, as in the 0061 backfill."""
+    return await session.scalar(
+        select(OwnershipLedger)
+        .where(OwnershipLedger.user_id == user_id, OwnershipLedger.property_id == property_id)
+        .order_by(OwnershipLedger.created_at.desc(), OwnershipLedger.id.desc())
+        .limit(1)
+    )
+
+
 async def _held_property_ids(session: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
     res = await session.execute(
         select(OwnershipLedger.property_id)
@@ -713,6 +726,30 @@ def _supersede(cert: InvestmentCertificate, now: dt.datetime, by: uuid.UUID | No
     cert.superseded_by = by
 
 
+async def close_emptied(
+    session: AsyncSession, *, user_id: uuid.UUID, property_id: uuid.UUID,
+    now: dt.datetime | None = None,
+) -> bool:  # fmt: skip
+    """A holder who no longer holds a unit of the property (a full sale, gift, transfer or
+    estate move): their valid certificate is superseded now, as its verification page would
+    do (``verify``), so it never reads as valid in the register. True when one was closed."""
+    await _lock_holding(session, user_id, property_id)
+    if await _net_units(session, user_id, property_id) > 0:
+        return False
+    cert = await _valid_certificate(session, user_id, property_id)
+    if cert is None:
+        return False
+    _supersede(cert, now or dt.datetime.now(dt.UTC))
+    await write_audit(
+        session,
+        action="certificate.superseded",
+        entity_type="investment_certificate",
+        entity_id=str(cert.id),
+        after={"number": cert.number, "reason": "no units held", "units_now": 0},
+    )
+    return True
+
+
 async def issued_number(
     session: AsyncSession, *, user_id: uuid.UUID, property_id: uuid.UUID, units: int
 ) -> str | None:
@@ -778,6 +815,7 @@ async def current_certificate(
         _supersede(current, now)
         await session.flush()
     unit_price = decimal.Decimal(str(prop.unit_price or 0)).quantize(decimal.Decimal("0.01"))
+    last = await _last_movement(session, user_id, property_id)
     cert = InvestmentCertificate(
         id=uuid.uuid4(),
         number=await _new_number(session, now.year),
@@ -800,6 +838,9 @@ async def current_certificate(
         signature="",
         issued_at=now,
         payment_status=stage,
+        ledger_entry_id=last.id if last is not None else None,
+        source_type=last.source_type if last is not None else None,
+        source_id=last.source_id if last is not None else None,
     )
     cert.signature = _signature(cert)
     session.add(cert)

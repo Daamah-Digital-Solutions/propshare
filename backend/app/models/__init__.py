@@ -149,7 +149,10 @@ class Property(Base):
     )
     # Phase 3 — catalog: ownership model + presentation/metric columns + rich content.
     slug: Mapped[str | None] = mapped_column(Text)
-    model: Mapped[str] = mapped_column(Text, nullable=False, server_default="ready-income")
+    # active_history: the model a write replaces is always known (app.models.listing_links)
+    model: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default="ready-income", active_history=True
+    )
     subtitle: Mapped[str | None] = mapped_column(Text)
     country: Mapped[str | None] = mapped_column(Text)
     city: Mapped[str | None] = mapped_column(Text)
@@ -166,7 +169,10 @@ class Property(Base):
         Numeric(5, 2), nullable=False, server_default="0"
     )
     entered_investors: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
-    content: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    # active_history: the content a write replaces is always known (app.models.listing_links)
+    content: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default="{}", active_history=True
+    )
     total_value: Mapped[decimal.Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     minimum_investment: Mapped[decimal.Decimal] = mapped_column(
         Numeric(15, 2), nullable=False, server_default="500"
@@ -207,12 +213,38 @@ class Property(Base):
     review_outcome: Mapped[str | None] = mapped_column(Text)
     reviewed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # 0058 (DF-11): the saved developer this listing names (kept by app.models.listing_links
+    # from content.developer.name, the same slug as the public developer page) and the project
+    # the team files it under.
+    developer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("saved_developers.id", ondelete="SET NULL"), index=True
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
+    # 0059 (DF-12). Every amount is USD (Q-06). approved_value: empty until the team approves
+    # one (property_service.approved_value then falls back to total_value, marked as such).
+    # construction_status: planned / under_construction / completed / ready (projects.stage
+    # vocabulary); a new listing starts from its model (app.models.listing_links).
+    currency: Mapped[str] = mapped_column(Text, nullable=False, server_default="USD")
+    approved_value: Mapped[decimal.Decimal | None] = mapped_column(Numeric(18, 2))
+    approved_value_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_value_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    construction_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="planned")
+    # 0065 (DF-02): a demo or test listing; reports leave out everything on it. A sample listing
+    # (content.sample, which refuses money) always is one.
+    is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW
     )
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW
     )
+    # loaded only where asked for (the admin pages): never by accident in a request
+    developer = relationship("SavedDeveloper", lazy="raise")
+    project = relationship("Project", lazy="raise")
 
 
 class Investment(Base):
@@ -314,6 +346,10 @@ class Transaction(Base):
     description: Mapped[str | None] = mapped_column(Text)
     payment_method: Mapped[PaymentMethod | None] = mapped_column(_payment_method)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    # 0052 — the one event that moved the money (Control Center DF-03): its table
+    # (wallet_service.SOURCES) and row id. NULL on older rows the backfill could not tell.
+    source_type: Mapped[str | None] = mapped_column(Text)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW
     )
@@ -575,6 +611,7 @@ from app.models.developer_updates import (  # noqa: E402
     DeveloperUpdate,
     DeveloperUpdateRecipient,
 )
+from app.models.developers import Project, SavedDeveloper  # noqa: E402
 from app.models.distributions import Distribution, DistributionItem  # noqa: E402
 from app.models.document_text import DocumentText  # noqa: E402
 from app.models.estate import (  # noqa: E402
@@ -605,19 +642,74 @@ from app.models.mfa import UserMfa, UserRecoveryCode  # noqa: E402
 from app.models.milestones import PropertyMilestone  # noqa: E402
 from app.models.notifications import EmailOutbox, NotificationPreference  # noqa: E402
 from app.models.payment_methods import PaymentCustomer, SavedPaymentMethod  # noqa: E402
-from app.models.payments import Payment, PaymentEvent, SukukCertificate  # noqa: E402
+from app.models.payments import (  # noqa: E402
+    GatewayMessage,
+    Payment,
+    PaymentEvent,
+    SukukCertificate,
+)
 from app.models.payout_methods import (  # noqa: E402
     PlatformBankAccount,
     UserBankAccount,
     UserCryptoWallet,
 )
-from app.models.prices import PropertyPrice  # noqa: E402
+from app.models.prices import PropertyPrice, PropertyValuation  # noqa: E402
+from app.models.reconciliation import (  # noqa: E402
+    BankStatementImport,
+    BankStatementLine,
+    ReconciliationMatch,
+)
+from app.models.records import (  # noqa: E402
+    ApprovalLimit,
+    CcFile,
+    CcList,
+    CcSetting,
+    Expense,
+    ExpenseAllocation,
+    ExpensePayment,
+    ExpenseTemplate,
+    FxRate,
+    Provider,
+    ProviderFee,
+    ProviderRate,
+    RightsRecord,
+    RightsRequiredDoc,
+    TechAsset,
+    TechRenewal,
+)
+from app.models.reports import (  # noqa: E402
+    DataCorrection,
+    DataQualityCount,
+    ExportJob,
+    ReportRun,
+    ReportSchedule,
+    ReportTemplate,
+    SnapshotRun,
+)
 from app.models.secondary import SecondaryTrade  # noqa: E402
+from app.models.staff import StaffMember, StaffRole, StaffRoleArea  # noqa: E402
 from app.models.support import SupportTicket, SupportTicketMessage  # noqa: E402
 from app.models.transfers import Transfer  # noqa: E402
 from app.models.withdrawals import ConnectAccount, PayoutEvent, Withdrawal  # noqa: E402
 
 __all__ = [
+    # records sections (0076-0080)
+    "ApprovalLimit",
+    "CcFile",
+    "CcList",
+    "CcSetting",
+    "Expense",
+    "ExpenseAllocation",
+    "ExpensePayment",
+    "ExpenseTemplate",
+    "FxRate",
+    "Provider",
+    "ProviderFee",
+    "ProviderRate",
+    "RightsRecord",
+    "RightsRequiredDoc",
+    "TechAsset",
+    "TechRenewal",
     "Base",
     "Profile",
     "UserRole",
@@ -648,10 +740,22 @@ __all__ = [
     # payments (Phase 4)
     "Payment",
     "PaymentEvent",
+    "GatewayMessage",
+    # Control Center reports (P5)
+    "ExportJob",
+    "ReportSchedule",
+    "DataCorrection",
+    "ReportRun",
+    "SnapshotRun",
+    "DataQualityCount",
+    "ReportTemplate",
     "SukukCertificate",
     # investments (Phase 5)
     "PlatformSetting",
     "OwnershipLedger",
+    "StaffMember",
+    "StaffRole",
+    "StaffRoleArea",
     # distributions (Phase 6)
     "Distribution",
     "DistributionItem",
@@ -688,6 +792,9 @@ __all__ = [
     "UserBankAccount",
     "UserCryptoWallet",
     "PlatformBankAccount",
+    "BankStatementImport",
+    "BankStatementLine",
+    "ReconciliationMatch",
     # estate / inheritance (Group 4)
     "EstateBeneficiary",
     "EstateClaim",
@@ -716,4 +823,9 @@ __all__ = [
     "KbArticle",
     "UserMfa",
     "UserRecoveryCode",
+    "SavedDeveloper",
+    "Project",
+    "PropertyValuation",
 ]
+
+from app.models import listing_links  # noqa: E402, F401  (keeps properties.developer_id)

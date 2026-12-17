@@ -53,7 +53,9 @@ REPORT_FILTERS = (
     ("no_email", "Not emailed"),
 )
 
-_CSS = _STYLE + """ .num{text-align:right;white-space:nowrap} table td{font-size:13px}
+_CSS = (
+    _STYLE
+    + """ .num{text-align:right;white-space:nowrap} table td{font-size:13px}
  .kv{display:grid;grid-template-columns:180px 1fr;gap:6px 14px;font-size:14px} .kv div:nth-child(odd){color:#6b726c}
  .scroll{overflow-x:auto} .mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
  input[type=email],input[type=search]{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d9dcd8;border-radius:8px;font-size:14px}
@@ -65,6 +67,7 @@ _CSS = _STYLE + """ .num{text-align:right;white-space:nowrap} table td{font-size
  .check{display:flex;gap:8px;align-items:center;font-weight:400} .check input{width:auto}
  .filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 """
+)
 
 _HEAD = """<!doctype html><html><head><meta charset="utf-8"><title>{{ title }}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>{{ css|safe }}</style></head><body><div class="wrap">"""
@@ -427,7 +430,9 @@ class MessagesView(BaseView):
         done = (
             f"Sent to {b.recipients} {'person' if b.recipients == 1 else 'people'}."
             if q.get("sent")
-            else "This form was already sent; it was not sent again." if q.get("again") else ""
+            else "This form was already sent; it was not sent again."
+            if q.get("again")
+            else ""
         )
         html = _DETAIL.render(
             css=_CSS,

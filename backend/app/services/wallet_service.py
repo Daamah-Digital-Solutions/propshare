@@ -15,10 +15,20 @@ import uuid
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import sources
 from app.core.audit import write_audit
 from app.core.errors import AppError
 from app.models import Transaction, Wallet
 from app.models.base import PaymentMethod, TransactionType
+
+# What a ledger row came from (Control Center DF-03, migration 0052): see app.core.sources.
+SOURCES = sources.SOURCES
+
+
+def _check_source(source_type: str, source_id: uuid.UUID | None) -> None:
+    if source_type not in SOURCES or source_id is None:
+        # a programming error, never a user one: every money movement must say what it is
+        raise ValueError(f"wallet entry without a known source: {source_type!r} {source_id!r}")
 
 
 async def lock_wallets(session: AsyncSession, user_ids: list[uuid.UUID]) -> None:
@@ -46,6 +56,8 @@ async def credit(
     user_id: uuid.UUID,
     amount: decimal.Decimal,
     reference_id: uuid.UUID,
+    source_type: str,
+    source_id: uuid.UUID,
     tx_type: TransactionType = TransactionType.deposit,
     payment_method: PaymentMethod | None = None,
     description: str | None = None,
@@ -54,6 +66,7 @@ async def credit(
     """Add ``amount`` to the wallet balance + write the ledger row + audit. Must be
     called inside a transaction; locks the wallet row to serialize concurrent
     credits (e.g. duplicate webhook deliveries)."""
+    _check_source(source_type, source_id)
     if amount <= 0:
         raise AppError("INVALID_AMOUNT", "Credit amount must be positive.", status_code=422)
     res = await session.execute(select(Wallet).where(Wallet.user_id == user_id).with_for_update())
@@ -69,6 +82,8 @@ async def credit(
             type=tx_type,
             amount=amount,
             reference_id=reference_id,
+            source_type=source_type,
+            source_id=source_id,
             payment_method=payment_method,
             status="completed",
             description=description,
@@ -91,6 +106,8 @@ async def debit(
     *,
     user_id: uuid.UUID,
     reference_id: uuid.UUID,
+    source_type: str,
+    source_id: uuid.UUID,
     line_items: list[tuple[TransactionType, decimal.Decimal, str | None]],
     payment_method: PaymentMethod | None = None,
     actor_id: uuid.UUID | None = None,
@@ -102,6 +119,7 @@ async def debit(
     in the same critical section, so concurrent debits can't drive it negative (the
     wallets balance >= 0 CHECK is the last backstop). Must run inside a transaction.
     """
+    _check_source(source_type, source_id)
     total = sum((amt for _t, amt, _d in line_items), start=decimal.Decimal("0"))
     if total <= 0 or any(amt <= 0 for _t, amt, _d in line_items):
         raise AppError("INVALID_AMOUNT", "Debit amounts must be positive.", status_code=422)
@@ -126,6 +144,8 @@ async def debit(
                 type=tx_type,
                 amount=-amt,  # signed: a debit is a negative ledger entry
                 reference_id=reference_id,
+                source_type=source_type,
+                source_id=source_id,
                 payment_method=payment_method,
                 status="completed",
                 description=desc,
@@ -156,7 +176,8 @@ async def hold_for_withdrawal(
     booked immediately as a ``withdrawal`` ledger row (-amount) so ``balance ==
     SUM(ledger)`` holds at once; ``pending_balance`` tracks money in flight. The
     balance check + debit happen in one critical section, so concurrent withdrawals
-    cannot over-draw (the wallets balance >= 0 CHECK is the last backstop)."""
+    cannot over-draw (the wallets balance >= 0 CHECK is the last backstop).
+    ``reference_id`` is the withdrawal, which is also the row's source."""
     if amount <= 0:
         raise AppError("INVALID_AMOUNT", "Withdrawal amount must be positive.", status_code=422)
     res = await session.execute(select(Wallet).where(Wallet.user_id == user_id).with_for_update())
@@ -179,6 +200,8 @@ async def hold_for_withdrawal(
             type=TransactionType.withdrawal,
             amount=-amount,
             reference_id=reference_id,
+            source_type="withdrawal",
+            source_id=reference_id,
             status="pending",
             description="Withdrawal hold",
         )
@@ -266,6 +289,8 @@ async def release_hold(
             type=TransactionType.withdrawal,
             amount=amount,  # compensating credit reverses the hold's negative row
             reference_id=reference_id,
+            source_type="withdrawal",
+            source_id=reference_id,
             status="reversed",
             description=f"Withdrawal reversed: {reason}",
         )

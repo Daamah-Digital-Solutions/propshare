@@ -183,7 +183,18 @@ async def remember(
             known[lang] = copy.deepcopy(text)
     dev.versions = known
     await _saved(session, dev, before, actor_id=actor_id, action="developer.saved")
+    if before is None:
+        await _link_listings(session, dev)
     return dev
+
+
+async def _link_listings(session: AsyncSession, dev: SavedDeveloper) -> None:
+    """A developer saved for the first time: the listings that already name it, and are linked
+    to no developer, are linked to it (DF-11; app.models.listing_links keeps the rest)."""
+    for prop in await listings_of(session, dev.slug):
+        if prop.developer_id is None:
+            prop.developer_id = dev.id
+    await session.flush()
 
 
 async def remember_version(

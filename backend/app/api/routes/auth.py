@@ -7,6 +7,7 @@ cookie and never exposed to JS.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from typing import Annotated
 
@@ -50,6 +51,7 @@ from app.schemas.auth import (
     RegisterIn,
     RequestRoleIn,
     ResetPasswordIn,
+    ResidenceIn,
     SwitchRoleIn,
     TokenOut,
     VerifyEmailIn,
@@ -79,9 +81,16 @@ def _set_refresh_cookie(response: Response, raw: str, max_age: int) -> None:
 
 
 def _clear_refresh_cookie(response: Response) -> None:
+    """Expire the refresh cookie with the same attributes it was set with, so the browser
+    replaces it (a SameSite=None cookie is only overwritten by a Secure one)."""
     s = get_settings()
     response.delete_cookie(
-        key=s.refresh_cookie_name, path="/api/v1/auth", domain=s.cookie_domain or None
+        key=s.refresh_cookie_name,
+        path="/api/v1/auth",
+        domain=s.cookie_domain or None,
+        secure=s.cookie_secure,
+        httponly=True,
+        samesite=s.cookie_samesite,  # type: ignore[arg-type]
     )
 
 
@@ -90,14 +99,16 @@ def _token_out(access: str) -> TokenOut:
 
 
 async def _start_session(
-    session: SessionDep, user: User, request: Request, response: Response
+    session: SessionDep, user: User, request: Request, response: Response, *, mfa: bool = False
 ) -> LoginOut:
-    """Mint the access token + refresh cookie. Only ever reached after every factor passed."""
+    """Mint the access token + refresh cookie. Only ever reached after every factor passed;
+    ``mfa``: the second step was one of them."""
     access, raw_refresh, _exp = await auth_service.issue_tokens(
         session,
         user,
         user_agent=request.headers.get("user-agent"),
         ip=request.client.host if request.client else None,
+        mfa_at=dt.datetime.now(dt.UTC) if mfa else None,
     )
     _set_refresh_cookie(response, raw_refresh, get_settings().refresh_token_ttl_seconds)
     return LoginOut(access_token=access, expires_in=get_settings().access_token_ttl_seconds)
@@ -138,6 +149,8 @@ async def _build_me(session: SessionDep, user: User) -> MeOut:
         active_role=str(user.active_role) if user.active_role is not None else None,
         kyc_status=str(kyc.scalar_one_or_none() or "pending"),
         wallet=wallet_summary,
+        country_of_residence=user.country_of_residence,
+        residence_prompt=auth_service.residence_prompt(user),
     )
 
 
@@ -154,6 +167,7 @@ async def register(body: RegisterIn, request: Request, response: Response, sessi
         full_name=body.full_name,
         phone=body.phone,
         referral_code=body.referral_code,
+        country_of_residence=body.country_of_residence,
     )
     access, raw_refresh, _exp = await auth_service.issue_tokens(
         session,
@@ -188,7 +202,7 @@ async def login_mfa(body: MfaLoginIn, request: Request, response: Response, sess
     if user is None:
         raise AppError("MFA_CHALLENGE_EXPIRED", "Please sign in again.", status_code=401)
     await mfa_service.verify_second_factor(session, user, body.code)
-    return await _start_session(session, user, request, response)
+    return await _start_session(session, user, request, response, mfa=True)
 
 
 @router.post("/refresh", response_model=TokenOut)
@@ -212,7 +226,9 @@ async def logout(request: Request, response: Response, session: SessionDep):
     if raw:
         await auth_service.revoke_refresh(session, raw_refresh=raw)
     _clear_refresh_cookie(response)
-    return Response(status_code=204)
+    # Return nothing: FastAPI then sends the injected ``response`` headers, cookie included.
+    # A new Response here would drop the Set-Cookie and leave the revoked cookie in place.
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -223,6 +239,17 @@ async def me(principal: PrincipalDep, session: SessionDep):
     user = await session.get(User, principal.user_id)
     if user is None:
         raise AppError("NOT_FOUND", "User not found", status_code=404)
+    return await _build_me(session, user)
+
+
+@router.post("/me/residence", response_model=MeOut)
+async def set_residence(body: ResidenceIn, principal: PrincipalDep, session: SessionDep):
+    """The country-of-residence question (asked once after sign-in, also used by the profile
+    page): a country is stored; null puts the question aside for good."""
+    user = await session.get(User, principal.user_id)
+    if user is None:
+        raise AppError("NOT_FOUND", "User not found", status_code=404)
+    await auth_service.set_residence(session, user=user, country=body.country)
     return await _build_me(session, user)
 
 

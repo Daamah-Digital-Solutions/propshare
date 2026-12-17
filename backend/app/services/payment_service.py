@@ -467,6 +467,8 @@ async def _apply_outcome(
             user_id=locked.user_id,
             amount=locked.amount_captured,
             reference_id=locked.id,
+            source_type="payment",
+            source_id=locked.id,
             payment_method=pm,
             description=f"Deposit via {provider}",
         )
@@ -713,6 +715,8 @@ async def _np_complete_purchase(
             user_id=locked.user_id,
             amount=back,
             reference_id=locked.id,
+            source_type="payment",
+            source_id=locked.id,
             payment_method=PaymentMethod.crypto,
             description="Crypto payment above the amount due: the difference",
         )
@@ -824,6 +828,8 @@ async def _np_credit_wallet(
         user_id=locked.user_id,
         amount=value,
         reference_id=locked.id,
+        source_type="payment",
+        source_id=locked.id,
         payment_method=PaymentMethod.crypto,
         description=(
             f"Crypto payment for {title}: credited to the wallet"

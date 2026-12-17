@@ -55,9 +55,7 @@ async def add_bank_account(
             "INVALID_INPUT", "Account holder and bank name are required.", status_code=422
         )
     if not (iban and iban.strip()) and not (account_number and account_number.strip()):
-        raise AppError(
-            "INVALID_INPUT", "Provide an IBAN or an account number.", status_code=422
-        )
+        raise AppError("INVALID_INPUT", "Provide an IBAN or an account number.", status_code=422)
     # First account of this kind becomes the default automatically.
     existing = await session.scalar(
         select(UserBankAccount.id).where(UserBankAccount.user_id == user_id).limit(1)

@@ -62,6 +62,17 @@ class User(Base):
     closed_reason: Mapped[str | None] = mapped_column(Text)
     # no FK: the record of who closed it must survive that staff account
     closed_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # 0051 — country of residence (ISO alpha-2, app/core/countries.py), asked at sign-up and,
+    # for an account that has none, once after sign-in. NULL = not given ("not available").
+    country_of_residence: Mapped[str | None] = mapped_column(Text)
+    # when the one-time question was answered or put aside: it is not asked again
+    residence_asked_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    # how the account was opened: email | google | apple | staff. NULL = not known (older
+    # accounts the backfill could not tell apart).
+    signup_source: Mapped[str | None] = mapped_column(Text)
+    # 0065 (DF-02): a team or demo account; reports leave out everything it did. Set by staff
+    # (``test_data_service``), never by the member.
+    is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW
     )
@@ -105,6 +116,8 @@ class RefreshToken(Base):
     token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    # 0066: when this session passed the second sign-in step (NULL: it did not)
+    mfa_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     user_agent: Mapped[str | None] = mapped_column(Text)
     ip: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime.datetime] = mapped_column(

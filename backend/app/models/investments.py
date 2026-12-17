@@ -16,10 +16,11 @@ import datetime
 import decimal
 import uuid
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, Text, func
+from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, Text, event, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.sources import UNIT_SOURCES
 from app.models.base import Base
 
 _NOW = func.now()
@@ -60,6 +61,24 @@ class OwnershipLedger(Base):
     # The transfer this movement belongs to (0035): a ``family_transfers`` or an
     # ``estate_transfers`` row, so a movement can name the other person. NULL otherwise.
     ref_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # 0053 — the one event that moved these units (Control Center DF-04): a key of
+    # app.core.sources.UNIT_SOURCES and that row's id. A reinvestment names its own row.
+    # NULL on older rows the backfill could not tell; a new row must give it (see below).
+    source_type: Mapped[str | None] = mapped_column(Text)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW
     )
+
+
+@event.listens_for(OwnershipLedger, "before_insert")
+def _unit_movement_names_its_source(_mapper, _connection, row: OwnershipLedger) -> None:
+    # a programming error, never a user one: every unit movement must say what it is
+    known = row.source_type in UNIT_SOURCES and row.source_id is not None
+    # a row that names itself (a reinvestment) must carry the very id it names
+    if row.source_type == "ownership_ledger" and row.source_id != row.id:
+        known = False
+    if not known:
+        raise ValueError(
+            f"unit movement without a known source: {row.source_type!r} {row.source_id!r}"
+        )

@@ -513,7 +513,13 @@ async def create(
         items.append((TransactionType.fee, t.fee, f"Transfer fee {t.reference}"))
     if items:
         await wallet_service.debit(
-            session, user_id=sender_id, reference_id=t.id, line_items=items, actor_id=sender_id
+            session,
+            user_id=sender_id,
+            reference_id=t.id,
+            source_type="transfer",
+            source_id=t.id,
+            line_items=items,
+            actor_id=sender_id,
         )
     await write_audit(
         session,
@@ -596,6 +602,8 @@ async def _deliver(session: AsyncSession, t: Transfer, *, now: dt.datetime) -> s
                     user_id=recipient.id,
                     amount=t.amount,
                     reference_id=t.id,
+                    source_type="transfer",
+                    source_id=t.id,
                     tx_type=TransactionType.transfer,
                     description=(
                         f"Transfer {t.reference} from {await _name(session, t.sender_id)}"
@@ -647,6 +655,8 @@ async def _move_units(session: AsyncSession, t: Transfer, recipient_id: uuid.UUI
             unit_price=price,
             reason="transfer_out",
             ref_id=t.id,
+            source_type="transfer",
+            source_id=t.id,
         )
     )
     session.add(
@@ -659,6 +669,8 @@ async def _move_units(session: AsyncSession, t: Transfer, recipient_id: uuid.UUI
             reason="transfer_in",
             fee_rate=mgmt_rate,  # the recipient carries the management fee, as with gifts
             ref_id=t.id,
+            source_type="transfer",
+            source_id=t.id,
         )
     )
     await session.flush()
@@ -693,6 +705,7 @@ async def _move_plan(session: AsyncSession, t: Transfer, recipient_id: uuid.UUID
         ledger_price=price,
         reasons=("transfer_out", "transfer_in"),
         ref_id=t.id,
+        source=("transfer", t.id),
         actor_id=t.sender_id,
     )
     t.new_plan_id = taken.id
@@ -720,6 +733,8 @@ async def _close(
             user_id=t.sender_id,
             amount=back,
             reference_id=t.id,
+            source_type="transfer",
+            source_id=t.id,
             tx_type=TransactionType.transfer,
             description=f"Transfer {t.reference} returned",
             actor_id=actor_id,

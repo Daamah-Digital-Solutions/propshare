@@ -208,7 +208,11 @@ async def test_inapp_only_event_writes_no_outbox(client, db, asession):
     await _register(client, "m2@capimax.com")
     uid = uuid.UUID(str(_uid(db, "m2@capimax.com")))
     await notification_service.notify(
-        asession, user_id=uid, type="deposit", title="t", message="m"  # no email_category
+        asession,
+        user_id=uid,
+        type="deposit",
+        title="t",
+        message="m",  # no email_category
     )
     await asession.commit()
     assert db("SELECT COUNT(*) FROM notifications WHERE user_id=:u", u=str(uid))[0][0] == 1

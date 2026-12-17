@@ -257,7 +257,7 @@ async def test_a_stuck_automatic_withdrawal_can_be_finished_by_hand(client, db, 
     wid = uuid.UUID((await _ask(client, tok, 80)).json()["withdrawal_id"])
     # as if Stripe's balance had been short: an automatic request waiting with its hold
     db(
-        "UPDATE withdrawals SET provider='stripe', "
+        "UPDATE withdrawals SET provider='stripe', bank_account_id=NULL, "
         'destination=\'{"connect_account_id":"acct_1"}\' '
         "WHERE id=:w",
         w=wid,

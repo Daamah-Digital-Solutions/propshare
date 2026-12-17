@@ -30,6 +30,7 @@ from app.models import (
     AuditLog,
     EmailOutbox,
     KycVerification,
+    StaffMember,
     SupportTicket,
     SupportTicketMessage,
     User,
@@ -51,6 +52,12 @@ TICKET_CATEGORIES = (
 )
 PRIORITIES = ("normal", "high")
 STATUSES = ("open", "in_progress", "waiting_user", "resolved", "closed")
+# DF-16: how a handled ticket ended (alembic/0062 CHECK)
+OUTCOMES = ("fixed", "no_action_needed", "refunded", "reversed", "duplicate", "other")
+MAX_ACTION = 2000
+# who can hold a ticket: a full admin, or a Control Center staff member (any staff role; the
+# Control Center narrows who it offers to the roles that act on cases)
+STAFF_ROLES = ("admin",)
 REF_KEYS = ("payment_id", "investment_id", "listing_id", "plan_id", "withdrawal_id")
 MAX_BODY = 4000
 
@@ -391,6 +398,8 @@ async def user_reply(
         ticket_id=ticket.id, author_type="user", author_id=user_id, body=body, internal=False
     )
     session.add(msg)
+    if ticket.status == "resolved":
+        ticket.resolved_at = None  # reopened: its handling time runs again
     ticket.status = "open" if ticket.status in ("waiting_user", "resolved") else ticket.status
     ticket.updated_at = dt.datetime.now(dt.UTC)
     await session.flush()
@@ -408,6 +417,8 @@ async def staff_reply(
     body: str,
     internal: bool = False,
     new_status: str | None = None,
+    action_taken: str | None = None,
+    outcome: str | None = None,
 ) -> SupportTicketMessage:
     ticket = await session.get(SupportTicket, ticket_id)
     if ticket is None:
@@ -415,6 +426,11 @@ async def staff_reply(
     body = body.strip()[:MAX_BODY]
     if not body:
         raise AppError("INVALID_INPUT", "A message is required.", status_code=422)
+    # checked before anything is written: the admin form shows the error in the same transaction
+    if new_status and new_status not in STATUSES:
+        raise AppError("INVALID_INPUT", "Unknown status.", status_code=422)
+    if outcome and outcome not in OUTCOMES:
+        raise AppError("INVALID_INPUT", "Unknown outcome.", status_code=422)
     msg = SupportTicketMessage(
         ticket_id=ticket.id,
         author_type="staff",
@@ -424,6 +440,15 @@ async def staff_reply(
     )
     session.add(msg)
     now = dt.datetime.now(dt.UTC)
+    action_taken = (action_taken or "").strip() or None
+    if action_taken or outcome:
+        await record_handling(
+            session,
+            actor_id=actor_id,
+            ticket_id=ticket_id,
+            action_taken=action_taken,
+            outcome=outcome,
+        )
     if new_status:
         await set_status(session, actor_id=actor_id, ticket_id=ticket_id, status=new_status)
     elif not internal and ticket.status in ("open", "in_progress"):
@@ -466,6 +491,8 @@ async def set_status(
     ticket.updated_at = now
     if status in ("resolved", "closed") and ticket.resolved_at is None:
         ticket.resolved_at = now
+    elif status not in ("resolved", "closed"):
+        ticket.resolved_at = None  # reopened: its handling time runs again
     await write_audit(
         session,
         action="ticket.status_changed",
@@ -474,6 +501,87 @@ async def set_status(
         actor_id=actor_id,
         before={"status": before},
         after={"status": status},
+    )
+    await session.flush()
+    return ticket
+
+
+async def _is_staff(session: AsyncSession, user_id: uuid.UUID) -> bool:
+    """A full admin, or a member of the Control Center's staff (DF-18), whose account is open.
+    The Control Center narrows it further to the roles that act on cases."""
+    if await session.scalar(select(User.closed_at).where(User.id == user_id)) is not None:
+        return False
+    admin = select(UserRole.user_id).where(
+        UserRole.user_id == user_id, UserRole.role.in_(STAFF_ROLES)
+    )
+    member = select(StaffMember.user_id).where(StaffMember.user_id == user_id)
+    return bool(await session.scalar(admin.union(member).limit(1)))
+
+
+async def assign(
+    session: AsyncSession,
+    *,
+    actor_id: uuid.UUID | None,
+    ticket_id: uuid.UUID,
+    assignee_id: uuid.UUID | None,
+) -> SupportTicket:
+    """DF-16: give a ticket to a staff member (or take it back: None). Audited."""
+    ticket = await session.get(SupportTicket, ticket_id)
+    if ticket is None:
+        raise AppError("NOT_FOUND", "Ticket not found.", status_code=404)
+    if assignee_id is not None and not await _is_staff(session, assignee_id):
+        raise AppError("INVALID_INPUT", "A ticket can only go to a staff member.", status_code=422)
+    before = None if ticket.assigned_to is None else str(ticket.assigned_to)
+    if ticket.assigned_to == assignee_id:
+        return ticket
+    now = dt.datetime.now(dt.UTC)
+    ticket.assigned_to = assignee_id
+    ticket.assigned_at = now if assignee_id is not None else None
+    ticket.updated_at = now
+    await write_audit(
+        session,
+        action="ticket.assigned",
+        entity_type="support_ticket",
+        entity_id=str(ticket.id),
+        actor_id=actor_id,
+        before={"assigned_to": before},
+        after={"assigned_to": None if assignee_id is None else str(assignee_id)},
+    )
+    await session.flush()
+    return ticket
+
+
+async def record_handling(
+    session: AsyncSession,
+    *,
+    actor_id: uuid.UUID | None,
+    ticket_id: uuid.UUID,
+    action_taken: str | None,
+    outcome: str | None,
+) -> SupportTicket:
+    """DF-16: what the person handling the ticket did, and how it ended. Audited."""
+    ticket = await session.get(SupportTicket, ticket_id)
+    if ticket is None:
+        raise AppError("NOT_FOUND", "Ticket not found.", status_code=404)
+    if outcome is not None and outcome not in OUTCOMES:
+        raise AppError("INVALID_INPUT", "Unknown outcome.", status_code=422)
+    action = (action_taken or "").strip()[:MAX_ACTION] or None
+    before = {"action_taken": ticket.action_taken, "outcome": ticket.outcome}
+    if action is not None:
+        ticket.action_taken = action
+    if outcome is not None:
+        ticket.outcome = outcome
+    if before == {"action_taken": ticket.action_taken, "outcome": ticket.outcome}:
+        return ticket  # nothing new: no audit row
+    ticket.updated_at = dt.datetime.now(dt.UTC)
+    await write_audit(
+        session,
+        action="ticket.handled",
+        entity_type="support_ticket",
+        entity_id=str(ticket.id),
+        actor_id=actor_id,
+        before=before,
+        after={"action_taken": ticket.action_taken, "outcome": ticket.outcome},
     )
     await session.flush()
     return ticket

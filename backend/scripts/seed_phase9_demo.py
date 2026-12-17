@@ -24,6 +24,7 @@ Usage (from backend/, with the venv):
 from __future__ import annotations
 
 import asyncio
+import uuid
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -160,8 +161,10 @@ async def _ensure_holding(session, *, user_id, prop: Property, units: int) -> No
     ).first()
     if has is not None:
         return
+    row_id = uuid.uuid4()  # a demo grant has no event behind it: the row names itself
     session.add(
         OwnershipLedger(
+            id=row_id,
             user_id=user_id,
             property_id=prop.id,
             investment_id=None,
@@ -169,6 +172,8 @@ async def _ensure_holding(session, *, user_id, prop: Property, units: int) -> No
             unit_price=prop.unit_price,
             reason="purchase",
             fee_rate=SELLER_FEE_RATE,
+            source_type="ownership_ledger",
+            source_id=row_id,
         )
     )
     prop.available_units = prop.available_units - units

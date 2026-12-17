@@ -24,6 +24,7 @@ import {
   Apple,
 } from "lucide-react";
 import { AuthLogo } from "@/components/layout/AuthLogo";
+import { CountrySelect } from "@/components/auth/CountrySelect";
 
 // Tabs a link may open directly (the assistant links to ?tab=register).
 const AUTH_TABS = ["login", "register"];
@@ -44,6 +45,8 @@ const Auth = () => {
   const [lastName, setLastName] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [phone, setPhone] = useState("");
+  // Country of residence (client 2026-12-07): required, stored as its ISO code.
+  const [residence, setResidence] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [usDisclosure, setUsDisclosure] = useState(false);
   const [terms, setTerms] = useState(false);
@@ -119,6 +122,15 @@ const Auth = () => {
       return;
     }
 
+    if (!residence) {
+      toast({
+        title: "Country Required",
+        description: "Please select your country of residence.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     if (regPassword.length < 6) {
       toast({
         title: "Password Too Short",
@@ -137,6 +149,7 @@ const Auth = () => {
         full_name: `${firstName} ${lastName}`.trim(),
         phone: phone || undefined,
         referral_code: referralCode.trim() || undefined,
+        country_of_residence: residence,
       });
       toast({
         title: "Account Created!",
@@ -401,6 +414,11 @@ const Auth = () => {
                         required
                       />
                     </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="residence">Country of Residence</Label>
+                    <CountrySelect id="residence" value={residence} onChange={setResidence} />
                   </div>
 
                   <div className="space-y-2">

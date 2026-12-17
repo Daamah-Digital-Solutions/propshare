@@ -227,8 +227,9 @@ def test_the_assistant_is_told_to_send_people_to_the_right_partner():
     for body in articles.values():  # the certificate check is ours, by its QR code
         assert "QR" in body and "/capimax-verify)" in body
     assert "CIM Global Financial's Capimax Verify" not in articles["en"]
-    assert "Capimax PropShare investment certificates are verified on PropShare itself" in (
-        articles["en"]
+    assert (
+        "Capimax PropShare investment certificates are verified on PropShare itself"
+        in (articles["en"])
     )
     prompt = prompts.CORE_SYSTEM
     assert "get_verification_services" in prompt and "copied exactly" in prompt

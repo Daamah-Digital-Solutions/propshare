@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     sumsub_secret_key: str = ""  # signs outbound API requests (HMAC)
     sumsub_webhook_secret: str = ""  # verifies inbound webhook X-Payload-Digest
     sumsub_level_name: str = "basic-kyc-level"
+    # the applicant's page in the Sumsub dashboard ({id} = the applicant id); staff open it
+    # from the Control Center's verification register (S-13 / S-17)
+    sumsub_applicant_page: str = "https://cockpit.sumsub.com/checkus#/applicant/{id}/basicInfo"
 
     @property
     def sumsub_configured(self) -> bool:
@@ -185,6 +188,13 @@ class Settings(BaseSettings):
     storage_provider: str = "local"
     storage_dir: str = "var/storage"  # local provider root (relative to backend/ cwd)
     storage_max_upload_mb: int = 25
+    # Control Center downloads prepared in the background (0069): kept on this disk, deleted
+    # after the days below; never served without the asker's sign-in
+    cc_export_dir: str = "var/cc-exports"
+    cc_export_keep_days: int = 30
+    # the virus scanner for the records sections' attachments: "host:port" of a clamd daemon
+    # (ClamAV); empty: no scanner, a file's type and content are checked only, and it says so
+    clamav_address: str = ""
     s3_bucket: str = ""
     s3_region: str = ""
     s3_endpoint_url: str = ""  # MinIO / custom endpoint; empty => AWS default

@@ -367,6 +367,8 @@ async def _fund_from_wallet(
         session,
         user_id=inv.user_id,
         reference_id=inv.id,
+        source_type="investment",
+        source_id=inv.id,
         line_items=[
             (TransactionType.investment, quote["subtotal"], f"Investment in {prop.title}"),
             (TransactionType.fee, quote["platform_fee"], "Platform fee (one-time)"),
@@ -465,6 +467,8 @@ def _allocate_units(
             units=inv.units,
             unit_price=inv.unit_price_snapshot or prop.unit_price,
             reason="purchase",
+            source_type="investment",
+            source_id=inv.id,
             # Decision 2: stamp the rate the investor consented to at purchase.
             fee_rate=inv.management_fee_rate,
         )
@@ -574,6 +578,8 @@ async def _reconcile_late_payment(
         user_id=inv.user_id,
         amount=captured,
         reference_id=payment.id,
+        source_type="payment",
+        source_id=payment.id,
         tx_type=TransactionType.deposit,
         description="Refund — investment could not be fulfilled",
     )
@@ -865,10 +871,13 @@ async def reinvest_from_wallet(
     cost = _q(effective_price * units)
     # Lock order property -> wallet: property already locked; debit() locks the wallet.
     mgmt_rate = await settings_service.get_management_fee_pct(session)
+    ledger_id = uuid.uuid4()  # the wallet entry names the ledger row below
     wallet = await wallet_service.debit(
         session,
         user_id=user_id,
         reference_id=property_id,
+        source_type="ownership_ledger",
+        source_id=ledger_id,
         line_items=[(TransactionType.investment, cost, f"Reinvest — {prop.title}")],
         actor_id=user_id,
     )
@@ -881,12 +890,15 @@ async def reinvest_from_wallet(
         prop.status = PropertyStatus.funded
     session.add(
         OwnershipLedger(
+            id=ledger_id,
             user_id=user_id,
             property_id=property_id,
             investment_id=None,
             units=units,
             unit_price=prop.unit_price,  # nominal value of the units acquired
             reason="reinvest",
+            source_type="ownership_ledger",
+            source_id=ledger_id,
             fee_rate=mgmt_rate,
         )
     )

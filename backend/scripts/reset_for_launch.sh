@@ -87,7 +87,7 @@ TRUNCATE payments, payment_events, transactions, investments, ownership_ledger,
          withdrawals, payout_events, notifications, email_outbox, developer_updates,
          developer_update_recipients, estate_events, estate_transfers, kyc_webhook_events
   RESTART IDENTITY CASCADE;
-$( [ $KEEP_AUDIT = 1 ] || echo "TRUNCATE audit_log RESTART IDENTITY;" )
+$( [ $KEEP_AUDIT = 1 ] || echo "SET LOCAL capimax.audit_truncate = 'allowed'; TRUNCATE audit_log RESTART IDENTITY;" )
 
 -- test users (and everything hanging off them)
 CREATE TEMP TABLE _tu AS SELECT id FROM users WHERE $TEST_USER_WHERE;

@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from app.admin_audit import audit_read
 from app.admin_listing import _STYLE, is_full_admin
 from app.core.db import session_scope
 from app.core.errors import AppError
@@ -269,6 +270,12 @@ class BrokerLeadDocView(BaseView):
         except Exception:  # noqa: BLE001 — any storage error → not found
             return HTMLResponse("File missing", status_code=404)
         filename = doc.get("filename") or "document"
+        await audit_read(
+            request,
+            kind="broker_lead",
+            entity_id=lead_id,
+            detail={"document": i, "filename": filename},
+        )
         return Response(
             content=data,
             media_type=doc.get("content_type") or "application/octet-stream",

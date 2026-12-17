@@ -20,7 +20,8 @@ import uuid
 
 import pytest
 
-from app.services import distribution_service
+from app.core.errors import AppError
+from app.services import distribution_service, reconciliation_service
 
 Q1 = {"period_start": dt.date(2026, 1, 1), "period_end": dt.date(2026, 3, 31)}
 
@@ -238,3 +239,107 @@ async def test_nobody_held_units_at_the_end_of_the_period(asession, db):
             **Q1,
         )
     assert "nobody held units at the end of 2026-03-31" in str(err.value.message)
+
+
+def test_a_period_that_has_not_ended_cannot_be_distributed():
+    today = dt.datetime.now(dt.UTC).date()
+    args = ("rental", "2026-x", today.replace(day=1))
+    with pytest.raises(AppError) as err:
+        distribution_service._check_inputs(*args, today + dt.timedelta(days=1), 10)
+    assert err.value.code == "PERIOD_NOT_ENDED"
+    distribution_service._check_inputs(*args, today, 10)  # its last day is fine
+
+
+def _member(db, group: str, name: str, user=None) -> str:
+    mid = str(uuid.uuid4())
+    db(
+        "INSERT INTO family_members (id, family_group_id, name, relationship, user_id)"
+        " VALUES (:i, :g, :n, 'child', :u)",
+        i=mid,
+        g=group,
+        n=name,
+        u=user,
+    )
+    return mid
+
+
+def _allocation(db, group, src, dst, pid, units, status, created, materialized=None) -> None:
+    db(
+        "INSERT INTO family_transfers (family_group_id, from_member_id, to_member_id,"
+        " property_id, units, status, created_at, materialized_at) VALUES (:g, :f, :t, :p, :n,"
+        " :s, CAST(:c AS timestamptz), CAST(:m AS timestamptz))",
+        g=group,
+        f=src,
+        t=dst,
+        p=pid,
+        n=units,
+        s=status,
+        c=created,
+        m=materialized,
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_family_split_reads_the_allocations_at_the_end_of_the_period(asession, db):
+    pid = _property(db)
+    holder = _user(db, "holder")
+    _moved(db, holder, pid, 20, "2026-01-05T00:00:00Z")
+    group = str(uuid.uuid4())
+    db("INSERT INTO family_groups (id, owner_id, name) VALUES (:i, :o, 'F')", i=group, o=holder)
+    me = _member(db, group, "Me", holder)
+    waiting, landed, late, cancelled, done = (
+        _member(db, group, n) for n in ("Waiting", "Landed", "Late", "Cancelled", "Done")
+    )
+    _allocation(db, group, me, waiting, pid, 5, "pending", "2026-03-01T00:00:00Z")
+    # pending on March 31st, became the member's own units in April: counts for Q1
+    _allocation(
+        db, group, me, landed, pid, 3, "completed", "2026-03-10T00:00:00Z", "2026-04-03T00:00:00Z"
+    )
+    _allocation(db, group, me, late, pid, 4, "pending", "2026-04-02T00:00:00Z")  # after Q1
+    _allocation(db, group, me, cancelled, pid, 2, "cancelled", "2026-02-01T00:00:00Z")
+    _allocation(
+        db, group, me, done, pid, 1, "completed", "2026-02-10T00:00:00Z", "2026-02-10T00:00:00Z"
+    )
+
+    await _distribute(asession, pid, "200")
+    recorded = dict(
+        db(
+            "SELECT m.name, a.amount FROM family_return_allocations a"
+            " JOIN family_members m ON m.id = a.member_id"
+        )
+    )
+    # 8 of the holder's 20 units were allocated and not yet the members' own: 200 x 8/20
+    assert recorded == {"Waiting": decimal.Decimal("50.00"), "Landed": decimal.Decimal("30.00")}
+
+
+@pytest.mark.asyncio
+async def test_the_backfill_leaves_an_ambiguous_line_unlinked(asession, db):
+    pid = _property(db)
+    a, b = _user(db, "a"), _user(db, "b")
+    _moved(db, a, pid, 1, "2026-01-05T00:00:00Z")
+    _moved(db, b, pid, 1, "2026-01-05T00:00:00Z")
+    await _distribute(asession, pid, "20")
+    linked = dict(db("SELECT user_id, transaction_id FROM distribution_items"))
+    db("UPDATE distribution_items SET transaction_id = NULL")
+    # a second return entry for a under the same distribution: which one paid the line is unknown
+    (twin,) = db(
+        "INSERT INTO transactions SELECT (jsonb_populate_record(NULL::transactions,"
+        " to_jsonb(t) || jsonb_build_object('id', gen_random_uuid()))).* FROM transactions t"
+        " WHERE t.id = :x RETURNING id",
+        x=linked[uuid.UUID(a)],
+    )
+    db(_migration_0050().BACKFILL)
+    assert dict(db("SELECT user_id, transaction_id FROM distribution_items")) == {
+        uuid.UUID(a): None,
+        uuid.UUID(b): linked[uuid.UUID(b)],
+    }
+    # the nightly reconciliation flags the unlinked line (and only it)
+    report = await reconciliation_service.run(asession)
+    (paid,) = [c for c in report["checks"] if c["name"] == "distribution_paid"]
+    assert paid["drift_count"] == 1 and paid["samples"][0]["paid"] is None
+    db("DELETE FROM transactions WHERE id = :i", i=twin[0])
+    db(_migration_0050().BACKFILL)
+    assert dict(db("SELECT user_id, transaction_id FROM distribution_items")) == linked
+    report = await reconciliation_service.run(asession)
+    (paid,) = [c for c in report["checks"] if c["name"] == "distribution_paid"]
+    assert paid["drift_count"] == 0

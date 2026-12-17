@@ -1,0 +1,211 @@
+/* The Control Center's own look: loaded with its page only, scoped under .cc so the site keeps its own. */
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap");
+
+/* Latin letters and figures in the site's font; Arabic letters in a font made for them (the
+   site's font has none, so the browser fell back to whatever the system had). */
+.cc,
+body.cc-font {
+  font-family: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+}
+
+/* figures line up in columns */
+.cc table,
+.cc .cc-figure {
+  font-variant-numeric: tabular-nums;
+}
+
+/* small headings over the menu groups; Arabic letters must never be spread apart */
+.cc .cc-eyebrow {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+html[dir="rtl"] .cc .cc-eyebrow,
+html[dir="rtl"] .cc .cc-figure,
+html[dir="rtl"] .cc main h1 {
+  letter-spacing: 0;
+}
+
+/* page titles */
+.cc main h1 {
+  font-size: 1.625rem;
+  line-height: 2.1rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+/* boxes: white on the soft page, a light edge and shadow. :where() keeps this at no weight, so a
+   box that sets its own colour, ring or shadow (a selected tile, a warning, a hover) keeps it. */
+:where(.cc main .rounded-lg.border) {
+  background-color: hsl(var(--card));
+  border-color: hsl(var(--border) / 0.9);
+  border-radius: 1.125rem;
+  box-shadow:
+    0 1px 2px rgb(16 40 28 / 0.04),
+    0 8px 24px -12px rgb(16 40 28 / 0.12);
+}
+/* a card that opens something lifts like the dashboard cards */
+.cc main button.rounded-lg.border,
+.cc main a.rounded-lg.border {
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
+}
+:where(.cc main button.rounded-lg.border, .cc main a.rounded-lg.border):hover {
+  transform: translateY(-2px);
+  border-color: hsl(var(--primary) / 0.45);
+  box-shadow: 0 16px 32px -16px rgb(16 40 28 / 0.22);
+}
+
+/* tables: a quiet header band, roomier rows, a hover */
+.cc main table thead th {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  background-color: hsl(var(--muted) / 0.7);
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  border-bottom: 0;
+}
+.cc main table thead tr {
+  border-bottom: 0;
+}
+.cc main table thead th:first-child {
+  padding-inline-start: 0.75rem;
+  border-start-start-radius: 0.5rem;
+  border-end-start-radius: 0.5rem;
+}
+.cc main table thead th:last-child {
+  border-start-end-radius: 0.5rem;
+  border-end-end-radius: 0.5rem;
+}
+.cc main table tbody td {
+  padding-top: 0.7rem;
+  padding-bottom: 0.7rem;
+}
+.cc main table tbody td:first-child {
+  padding-inline-start: 0.75rem;
+}
+.cc main table tbody tr {
+  transition: background-color 0.15s ease;
+}
+.cc main table tbody tr:hover {
+  background-color: hsl(var(--muted) / 0.55);
+}
+
+/* the page behind the boxes: a cool off-white */
+.cc {
+  --cc-page: 150 14% 94.5%;
+}
+
+/* a raised white card */
+.cc .cc-card {
+  border-radius: 1.125rem;
+  border: 1px solid hsl(var(--border) / 0.85);
+  background-color: hsl(var(--card));
+  box-shadow:
+    0 1px 2px rgb(16 40 28 / 0.04),
+    0 6px 20px -10px rgb(16 40 28 / 0.1);
+  transition:
+    box-shadow 0.2s ease,
+    transform 0.2s ease,
+    border-color 0.2s ease;
+}
+.cc [data-kpi].cc-card:hover,
+.cc a.cc-card:hover {
+  transform: translateY(-2px);
+  border-color: hsl(var(--primary) / 0.25);
+  box-shadow:
+    0 2px 4px rgb(16 40 28 / 0.05),
+    0 16px 32px -14px rgb(16 40 28 / 0.18);
+}
+
+/* the banner at the top of a page: the brand green, deep to bright */
+.cc .cc-hero {
+  background:
+    radial-gradient(120% 140% at 100% 0%, hsl(160 60% 30% / 0.7) 0%, transparent 55%),
+    linear-gradient(135deg, hsl(156 72% 19%) 0%, hsl(152 69% 27%) 55%, hsl(158 58% 31%) 100%);
+  box-shadow: 0 18px 40px -22px rgb(10 70 42 / 0.55);
+}
+.cc .cc-hero::after {
+  /* a faint grid, for depth */
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: linear-gradient(to bottom, black, transparent 85%);
+}
+/* the banner content sits above the grid */
+.cc .cc-hero > .relative {
+  z-index: 1;
+}
+.cc .cc-hero h1 {
+  font-size: 2rem;
+  line-height: 2.5rem;
+}
+
+/* small facts on the banner */
+.cc .cc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  padding: 0.3rem 0.75rem;
+  background-color: rgb(255 255 255 / 0.1);
+  color: rgb(255 255 255 / 0.9);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(6px);
+}
+
+/* the menu: a deep forest green, the brand at night */
+.cc .cc-side {
+  background:
+    radial-gradient(90% 40% at 0% 0%, hsl(152 60% 22% / 0.55) 0%, transparent 70%),
+    linear-gradient(180deg, hsl(160 48% 11%) 0%, hsl(162 45% 8%) 100%);
+  color: white;
+}
+.cc .cc-side nav {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+}
+
+/* a page's own heading block inside the banner: light text and buttons */
+.cc .cc-hero-page h1 {
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+  color: white;
+}
+.cc .cc-hero-page .text-muted-foreground,
+.cc .cc-hero-page p {
+  color: rgb(255 255 255 / 0.94);
+}
+/* an error stays an error on the banner, in a light red that reads on green */
+.cc .cc-hero-page .text-destructive,
+.cc .cc-hero-page p.text-destructive {
+  color: #fecaca;
+}
+.cc .cc-hero-page .text-foreground,
+.cc .cc-hero-page .text-primary,
+.cc .cc-hero-page a {
+  color: white;
+}
+.cc .cc-hero-page .border-primary,
+.cc .cc-hero-page .border {
+  border-color: rgb(255 255 255 / 0.4);
+}
+.cc .cc-hero-page .border-primary:hover {
+  background-color: rgb(255 255 255 / 0.15);
+  color: white;
+}
+.cc .cc-hero-page .bg-primary {
+  background-color: white;
+  color: hsl(var(--primary));
+}
+.cc .cc-hero-page .bg-secondary {
+  background-color: rgb(255 255 255 / 0.15);
+  color: white;
+}

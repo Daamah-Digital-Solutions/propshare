@@ -32,6 +32,7 @@ interface AuthContextType {
     full_name?: string;
     phone?: string;
     referral_code?: string;
+    country_of_residence?: string;
   }) => Promise<void>;
   signOut: () => Promise<void>;
   /** Switch active role. The backend rejects any role not authorized for the user. */
@@ -47,6 +48,8 @@ interface AuthContextType {
   /** Reload the current user from the backend. */
   /** Re-read the signed-in member; resolves with it (null when signed out). */
   refresh: () => Promise<MeResponse | null>;
+  /** Put a member returned by an endpoint (e.g. /auth/me/residence) in place, no refetch. */
+  applyMe: (me: MeResponse) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -101,6 +104,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       full_name?: string;
       phone?: string;
       referral_code?: string;
+      country_of_residence?: string;
     }) => {
       const me = await authApi.register(input);
       setUser(me);
@@ -173,6 +177,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         requestRole,
         applyForRole,
         refresh: loadMe,
+        applyMe,
       }}
     >
       {children}

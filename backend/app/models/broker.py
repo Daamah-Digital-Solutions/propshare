@@ -24,6 +24,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Numeric,
     Text,
     UniqueConstraint,
@@ -106,6 +107,17 @@ class BrokerCommission(Base):
         ),
         CheckConstraint("commission_amount >= 0", name="broker_commissions_amount_non_negative"),
         CheckConstraint("commission_amount <= revenue_amount", name="broker_commissions_cap"),
+        # 0057 (DF-09)
+        CheckConstraint(
+            "status IN ('accrued', 'approved', 'paid')", name="broker_commissions_status"
+        ),
+        CheckConstraint(
+            "(status = 'accrued' AND approved_at IS NULL AND paid_at IS NULL)"
+            " OR (status = 'approved' AND approved_at IS NOT NULL AND paid_at IS NULL)"
+            " OR (status = 'paid' AND approved_at IS NOT NULL AND paid_at IS NOT NULL)",
+            name="broker_commissions_status_times",
+        ),
+        Index("ix_broker_commissions_status", "status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -129,6 +141,19 @@ class BrokerCommission(Base):
     commission_amount: Mapped[decimal.Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     transaction_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("transactions.id", ondelete="SET NULL")
+    )
+    # 0057 (DF-09): accrued -> approved -> paid. Owner 2026-12-09: a commission is still
+    # credited when it is earned, so it is written paid (approved automatically: no approver),
+    # both times from the defaults: now(), the same moment as its wallet entry.
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="paid")
+    approved_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=_NOW
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    paid_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=_NOW
     )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW

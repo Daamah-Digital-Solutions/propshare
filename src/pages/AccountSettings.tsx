@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { profileApi, authApi, notificationApi, ApiError } from "@/lib/api";
+import { CountrySelect } from "@/components/auth/CountrySelect";
 import type { NotificationPreferences as ApiNotificationPreferences } from "@/lib/api";
 import { RoleAccessCard } from "@/components/account/RoleAccessCard";
 import { TwoFactorSettings } from "@/components/account/TwoFactorSettings";
@@ -69,7 +70,7 @@ const AccountSettings = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab") ?? "";
   const activeTab = SETTINGS_TABS.includes(tabParam) ? tabParam : "profile";
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, applyMe } = useAuth();
   const emailVerified = !!user?.email_verified;
   const kycVerified = user?.kyc_status === "verified";
   
@@ -81,6 +82,9 @@ const AccountSettings = () => {
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
+  // country of residence (ISO code), saved through /auth/me/residence
+  const [residence, setResidence] = useState("");
+  useEffect(() => setResidence(user?.country_of_residence ?? ""), [user?.country_of_residence]);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   
   // Password state
@@ -169,6 +173,9 @@ const AccountSettings = () => {
     setSaving(true);
     try {
       await profileApi.update({ full_name: fullName, phone });
+      if (residence && residence !== (user?.country_of_residence ?? "")) {
+        applyMe(await authApi.setResidence(residence));
+      }
       toast({ title: "Profile Updated", description: "Your profile has been saved successfully." });
       fetchProfile();
     } catch (error) {
@@ -364,6 +371,11 @@ const AccountSettings = () => {
                       className="pl-10"
                     />
                   </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="residence">Country of Residence</Label>
+                  <CountrySelect id="residence" value={residence} onChange={setResidence} />
                 </div>
               </div>
 

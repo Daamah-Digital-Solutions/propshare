@@ -44,6 +44,8 @@ class Principal:
     user_id: uuid.UUID
     roles: tuple[str, ...]
     active_role: str | None
+    # when the session passed the second sign-in step, epoch ms (create_access_token)
+    mfa_at: int | None = None
 
 
 def _extract_bearer(request: Request) -> str:
@@ -60,7 +62,12 @@ async def current_principal(request: Request) -> Principal:
     except (KeyError, ValueError) as exc:
         raise AppError("TOKEN_INVALID", "Malformed token subject", status_code=401) from exc
     roles = tuple(str(r) for r in (payload.get("roles") or []))
-    return Principal(user_id=user_id, roles=roles, active_role=payload.get("active_role"))
+    return Principal(
+        user_id=user_id,
+        roles=roles,
+        active_role=payload.get("active_role"),
+        mfa_at=mfa_at if isinstance(mfa_at := payload.get("mfa_at"), int) else None,
+    )
 
 
 PrincipalDep = Annotated[Principal, Depends(current_principal)]

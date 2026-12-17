@@ -122,6 +122,13 @@ async def test_the_nightly_charge_uses_the_plans_holder_of_now(client, db, asess
         o=old,
         p=pid,
     )
+    # moved by hand, around the app: the old holder's certificate no longer names a movement
+    db(
+        "UPDATE investment_certificates SET ledger_entry_id=NULL, source_type=NULL, "
+        "source_id=NULL WHERE user_id=:o AND property_id=:p",
+        o=old,
+        p=pid,
+    )
     before = (_balance(db, old), _balance(db, new))
     out = await installment_service.run_due(asession, now=dt.datetime.now(dt.UTC))
     await asession.commit()

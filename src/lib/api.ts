@@ -162,6 +162,10 @@ export interface MeResponse {
   active_role: string | null;
   kyc_status: string;
   wallet: WalletSummary;
+  /** ISO alpha-2, or null when not given. */
+  country_of_residence?: string | null;
+  /** True while the account has no country and was never asked: the site asks once. */
+  residence_prompt?: boolean;
 }
 interface TokenResponse {
   access_token: string;
@@ -237,6 +241,7 @@ export const authApi = {
     full_name?: string;
     phone?: string;
     referral_code?: string;
+    country_of_residence?: string;
   }): Promise<MeResponse> {
     const tok = await apiRequest<TokenResponse>("/api/v1/auth/register", {
       method: "POST",
@@ -245,6 +250,14 @@ export const authApi = {
     });
     setAccessToken(tok.access_token);
     return authApi.me();
+  },
+
+  /** The country-of-residence answer: an ISO code, or null to put the question aside. */
+  setResidence(country: string | null): Promise<MeResponse> {
+    return apiRequest<MeResponse>("/api/v1/auth/me/residence", {
+      method: "POST",
+      body: { country },
+    });
   },
 
   async login(email: string, password: string): Promise<LoginResult> {

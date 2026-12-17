@@ -174,11 +174,14 @@ async def accrue_commission(
     if commission > revenue_amount:
         commission = _q(revenue_amount)
 
+    commission_id = uuid.uuid4()  # the wallet entry names the commission row below
     await wallet_service.credit(
         session,
         user_id=referral.broker_id,
         amount=commission,
         reference_id=revenue_event_id,
+        source_type="broker_commission",
+        source_id=commission_id,
         tx_type=TransactionType.referral_commission,
         description=(
             "Referral commission (installment)"
@@ -189,12 +192,11 @@ async def accrue_commission(
     await session.flush()
     txn_id = await session.scalar(
         select(Transaction.id).where(
-            Transaction.user_id == referral.broker_id,
-            Transaction.reference_id == revenue_event_id,
-            Transaction.type == TransactionType.referral_commission,
+            Transaction.source_type == "broker_commission", Transaction.source_id == commission_id
         )
     )
     row = BrokerCommission(
+        id=commission_id,
         broker_id=referral.broker_id,
         client_id=client_id,
         referral_id=referral.id,
@@ -204,6 +206,9 @@ async def accrue_commission(
         commission_rate=rate,
         commission_amount=commission,
         transaction_id=txn_id,
+        # credited above, in this transaction: paid, approved automatically (DF-09); both
+        # times are the column defaults, now(), the moment of the wallet entry
+        status="paid",
     )
     session.add(row)
     await session.flush()

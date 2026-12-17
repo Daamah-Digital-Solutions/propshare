@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -17,11 +18,16 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
+# sessions for work running on its own event loop (``own_engine``), not the process pool's
+_LOCAL_MAKER: ContextVar[async_sessionmaker[AsyncSession] | None] = ContextVar(
+    "capimax_local_sessionmaker", default=None
+)
 
 
 def get_engine() -> AsyncEngine:
@@ -39,10 +45,27 @@ def get_engine() -> AsyncEngine:
 
 
 def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
+    local = _LOCAL_MAKER.get()
+    if local is not None:
+        return local
     if _sessionmaker is None:
         get_engine()
     assert _sessionmaker is not None
     return _sessionmaker
+
+
+@asynccontextmanager
+async def own_engine(url: str | None = None) -> AsyncIterator[None]:
+    """Sessions for work run on another event loop or in another process (``asyncio.run``):
+    the pool's connections belong to the main loop, so this opens a small engine of its own on
+    the running loop, to ``url`` (by default the same database), and closes it after."""
+    engine = create_async_engine(url or get_engine().url, poolclass=NullPool)
+    token = _LOCAL_MAKER.set(async_sessionmaker(engine, expire_on_commit=False))
+    try:
+        yield
+    finally:
+        _LOCAL_MAKER.reset(token)
+        await engine.dispose()
 
 
 async def _before_commit(session: AsyncSession) -> None:

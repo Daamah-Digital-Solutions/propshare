@@ -90,3 +90,28 @@ async def test_revoked_role_within_valid_ttl_is_refused(client, db):
     refused = await client.post("/api/v1/properties", json=PROP, headers=headers)
     assert refused.status_code == 403
     assert refused.json()["error"]["code"] == "ROLE_REVOKED"
+
+
+@pytest.mark.asyncio
+async def test_logout_revokes_the_session_and_clears_the_cookie(client):
+    """Signing out ends the session on the server AND tells the browser to drop the cookie."""
+    from app.core.config import get_settings
+
+    name = get_settings().refresh_cookie_name
+    await _register(client, "leave@ex.com")
+    client.cookies.clear()
+    r = await client.post("/api/v1/auth/login", json={"email": "leave@ex.com", "password": PW})
+    assert r.status_code == 200 and client.cookies.get(name)
+    raw = client.cookies.get(name)
+
+    r = await client.post("/api/v1/auth/logout")
+    assert r.status_code == 204 and r.content == b""
+    cleared = [h for h in r.headers.get_list("set-cookie") if h.startswith(f"{name}=")]
+    assert len(cleared) == 1
+    header = cleared[0].lower()
+    assert "path=/api/v1/auth" in header and "max-age=0" in header and "httponly" in header
+    assert client.cookies.get(name) is None  # the browser (the test client) dropped it
+
+    # the old cookie, sent again by hand, no longer opens a session
+    r = await client.post("/api/v1/auth/refresh", cookies={name: raw})
+    assert r.status_code == 401

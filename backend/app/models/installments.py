@@ -17,6 +17,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    FetchedValue,
     ForeignKey,
     Integer,
     Numeric,
@@ -92,6 +93,11 @@ class InstallmentPlan(Base):
     # (empty: they started it, or took it over before 0042 — the secondary trade tells)
     holder_since: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     entry_price: Mapped[decimal.Decimal | None] = mapped_column(Numeric(15, 2))
+    # 0075: who started the plan, kept when it changes hands (a part taken out of a plan:
+    # the person who took it); filled from investor_id by a trigger when the row is written
+    first_investor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), server_default=FetchedValue(), index=True
+    )
 
 
 class InstallmentPayment(Base):

@@ -215,9 +215,7 @@ async def test_bank_deposit_claim_confirm_credits(client, db, asession):
     assert res.json()["status"] == "pending"
     assert _bal(db, uid) == 0  # NOT credited until an admin confirms
 
-    await manual_deposit_service.admin_confirm(
-        asession, payment_id=uuid.UUID(pid), actor_id=None
-    )
+    await manual_deposit_service.admin_confirm(asession, payment_id=uuid.UUID(pid), actor_id=None)
     await asession.commit()
     assert _bal(db, uid) == 300
     assert db("SELECT status FROM payments WHERE id=:i", i=pid)[0][0] == "succeeded"

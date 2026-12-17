@@ -25,7 +25,7 @@ from app.schemas.wallet import (
     OpenCryptoPaymentOut,
     PaymentStatusOut,
 )
-from app.services import payment_service, withdrawal_service
+from app.services import gateway_message_service, payment_service, withdrawal_service
 from app.services.integrations.payments import nowpayments_gateway
 
 router = APIRouter(prefix="/api/v1/payments", tags=["payments"])
@@ -99,11 +99,17 @@ async def reconcile_payments(caller: AdminOrCronDep, session: SessionDep) -> dic
 @limiter.limit(WEBHOOK_LIMIT)
 async def stripe_webhook(request: Request, session: SessionDep) -> dict:
     raw = await request.body()
-    return await payment_service.process_webhook(
+    return await gateway_message_service.handle(
         session,
         provider="stripe",
-        raw_body=raw,
-        signature=request.headers.get("stripe-signature"),
+        channel="payment",
+        raw=raw,
+        run=lambda: payment_service.process_webhook(
+            session,
+            provider="stripe",
+            raw_body=raw,
+            signature=request.headers.get("stripe-signature"),
+        ),
     )
 
 
@@ -111,11 +117,17 @@ async def stripe_webhook(request: Request, session: SessionDep) -> dict:
 @limiter.limit(WEBHOOK_LIMIT)
 async def nowpayments_webhook(request: Request, session: SessionDep) -> dict:
     raw = await request.body()
-    return await payment_service.process_webhook(
+    return await gateway_message_service.handle(
         session,
         provider="nowpayments",
-        raw_body=raw,
-        signature=request.headers.get("x-nowpayments-sig"),
+        channel="payment",
+        raw=raw,
+        run=lambda: payment_service.process_webhook(
+            session,
+            provider="nowpayments",
+            raw_body=raw,
+            signature=request.headers.get("x-nowpayments-sig"),
+        ),
     )
 
 
@@ -126,11 +138,17 @@ async def stripe_payout_webhook(request: Request, session: SessionDep) -> dict:
     """Stripe's "Connected accounts" endpoint: onboarding (account.updated) and the payouts
     investors' Stripe accounts make to their bank or card. Signed with its own secret."""
     raw = await request.body()
-    return await withdrawal_service.process_payout_webhook(
+    return await gateway_message_service.handle(
         session,
         provider="stripe",
-        raw_body=raw,
-        signature=request.headers.get("stripe-signature"),
+        channel="payout",
+        raw=raw,
+        run=lambda: withdrawal_service.process_payout_webhook(
+            session,
+            provider="stripe",
+            raw_body=raw,
+            signature=request.headers.get("stripe-signature"),
+        ),
     )
 
 
@@ -139,9 +157,15 @@ async def stripe_payout_webhook(request: Request, session: SessionDep) -> dict:
 async def nowpayments_payout_webhook(request: Request, session: SessionDep) -> dict:
     """NOWPayments crypto payout settlement IPN."""
     raw = await request.body()
-    return await withdrawal_service.process_payout_webhook(
+    return await gateway_message_service.handle(
         session,
         provider="nowpayments",
-        raw_body=raw,
-        signature=request.headers.get("x-nowpayments-sig"),
+        channel="payout",
+        raw=raw,
+        run=lambda: withdrawal_service.process_payout_webhook(
+            session,
+            provider="nowpayments",
+            raw_body=raw,
+            signature=request.headers.get("x-nowpayments-sig"),
+        ),
     )

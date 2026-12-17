@@ -23,6 +23,8 @@ from app.api.routes import (
     broker,
     cards,
     certificates,
+    control,
+    control_records,
     developer_updates,
     documents,
     estate,
@@ -169,6 +171,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_reconciliation.router)
     app.include_router(assistant.router)
     app.include_router(tickets.router)
+    app.include_router(control.router)
+    app.include_router(control_records.router)
 
     # Server-rendered, admin-gated management panel at /admin.
     from app.admin import setup_admin

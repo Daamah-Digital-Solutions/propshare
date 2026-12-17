@@ -42,6 +42,7 @@ from app.core.audit import write_audit
 from app.core.errors import AppError
 from app.models import ConnectAccount, PayoutEvent, Withdrawal
 from app.models.identity import User
+from app.models.payout_methods import UserBankAccount, UserCryptoWallet
 from app.services import (
     connect_service,
     notification_service,
@@ -335,12 +336,12 @@ async def request_withdrawal(
 
     if manual:
         # Snapshot the chosen saved destination; ALL manual payouts wait for the admin.
-        destination = await _resolve_manual_destination(
+        destination, saved = await _resolve_manual_destination(
             session, user_id, method, payout_method_id, address
         )
         status = "pending_review"
     else:
-        destination = await _resolve_destination(session, user_id, method, address)
+        destination, saved = await _resolve_destination(session, user_id, method, address), None
         limit = await _auto_limit(session)
         status = "approved" if amount_dec <= limit else "pending_review"
 
@@ -350,6 +351,8 @@ async def request_withdrawal(
         method=method,
         provider=provider,
         destination=destination,
+        bank_account_id=saved.id if isinstance(saved, UserBankAccount) else None,
+        crypto_wallet_id=saved.id if isinstance(saved, UserCryptoWallet) else None,
         reference=await _new_reference(session),
         destination_label=destination_label(destination),
         status=status,
@@ -447,10 +450,36 @@ async def _resolve_manual_destination(
     method: str,
     payout_method_id: uuid.UUID | None,
     address: str | None,
-) -> dict:
+) -> tuple[dict, UserBankAccount | UserCryptoWallet]:
     """Snapshot the chosen saved destination onto the withdrawal so an admin can pay it out
-    by hand: bank -> a saved UserBankAccount; crypto -> a saved UserCryptoWallet (or, as a
-    fallback, an inline address). Raise NO_PAYOUT_METHOD if the user has nothing saved."""
+    by hand: bank -> a saved UserBankAccount; crypto -> a saved UserCryptoWallet. Returns the
+    copy and the saved record it came from (DF-20). Raise NO_PAYOUT_METHOD if the user has
+    nothing saved."""
+    dest, saved = await _pick_saved(session, user_id, method, payout_method_id)
+    # held (FOR KEY SHARE) until the withdrawal is saved: a delete of the account in another
+    # request waits, or has already happened and the member is told to add one
+    model = type(saved)
+    if (
+        await session.execute(
+            select(model.id).where(model.id == saved.id).with_for_update(key_share=True)
+        )
+    ).scalar_one_or_none() is None:
+        raise AppError(
+            "NO_PAYOUT_METHOD",
+            f"Add a {'bank account' if method == 'bank' else 'crypto wallet'} before "
+            f"withdrawing to {method}.",
+            status_code=409,
+        )
+    return dest, saved
+
+
+async def _pick_saved(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    method: str,
+    payout_method_id: uuid.UUID | None,
+) -> tuple[dict, UserBankAccount | UserCryptoWallet]:
+    """The saved account to pay to (the chosen one, else the default) and its copy."""
     if method == "bank":
         if payout_method_id is not None:
             acct = await payout_methods_service.get_bank_account(session, user_id, payout_method_id)
@@ -473,11 +502,16 @@ async def _resolve_manual_destination(
             "swift_bic": acct.swift_bic,
             "country": acct.country,
             "currency": acct.currency,
-        }
+        }, acct
     # crypto
     if payout_method_id is not None:
         w = await payout_methods_service.get_crypto_wallet(session, user_id, payout_method_id)
-        return {"type": "crypto", "label": w.label, "network": w.network, "address": w.address}
+        return {
+            "type": "crypto",
+            "label": w.label,
+            "network": w.network,
+            "address": w.address,
+        }, w
     # never a typed-in address: the team pays only to a wallet the member saved (owner brief)
     wallets = await payout_methods_service.list_crypto_wallets(session, user_id)
     default = next((w for w in wallets if w.is_default), wallets[0] if wallets else None)
@@ -492,7 +526,7 @@ async def _resolve_manual_destination(
         "label": default.label,
         "network": default.network,
         "address": default.address,
-    }
+    }, default
 
 
 # --- executor (provider call, AFTER commit of the request) ----------------- #
@@ -679,7 +713,11 @@ async def admin_review(
 ) -> Withdrawal:
     wd = (
         await session.execute(
-            select(Withdrawal).where(Withdrawal.id == withdrawal_id).with_for_update()
+            select(Withdrawal)
+            .where(Withdrawal.id == withdrawal_id)
+            .with_for_update()
+            # the row as it is now, under the lock: never a copy the session read before
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if wd is None:
@@ -738,7 +776,11 @@ async def admin_mark_paid(
     lock so a double-click can't settle twice."""
     wd = (
         await session.execute(
-            select(Withdrawal).where(Withdrawal.id == withdrawal_id).with_for_update()
+            select(Withdrawal)
+            .where(Withdrawal.id == withdrawal_id)
+            .with_for_update()
+            # the row as it is now, under the lock: never a copy the session read before
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if wd is None:
@@ -795,7 +837,11 @@ async def admin_mark_paid(
 async def _lock(session: AsyncSession, withdrawal_id: uuid.UUID) -> Withdrawal:
     wd = (
         await session.execute(
-            select(Withdrawal).where(Withdrawal.id == withdrawal_id).with_for_update()
+            select(Withdrawal)
+            .where(Withdrawal.id == withdrawal_id)
+            .with_for_update()
+            # the row as it is now, under the lock: never a copy the session read before
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if wd is None:
@@ -1032,7 +1078,12 @@ async def process_payout_webhook(
 
     # Status-transition guard under the row lock (exactly-once).
     locked = (
-        await session.execute(select(Withdrawal).where(Withdrawal.id == wd.id).with_for_update())
+        await session.execute(
+            select(Withdrawal)
+            .where(Withdrawal.id == wd.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     ).scalar_one()
 
     if locked.provider == "stripe":

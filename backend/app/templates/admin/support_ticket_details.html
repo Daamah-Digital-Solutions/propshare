@@ -13,6 +13,16 @@
       </div>
     </div>
     <div class="card-body">
+      {% if model.linked_type or model.action_taken or model.outcome or model.assigned_to %}
+        <div class="mb-3 p-3 rounded" style="background:#f8fafc;">
+          {% if model.linked_type %}<div><strong>About:</strong> {{ model.linked_type.replace('_', ' ') }}
+            {% if model._linked_url %}<a href="{{ model._linked_url }}">{{ model.linked_id }}</a>{% elif model.linked_id %}{{ model.linked_id }}{% endif %}
+            {% if model.linked_ref %}{{ model.linked_ref }}{% endif %}</div>{% endif %}
+          {% if model.assigned_to %}<div><strong>Assigned since:</strong> {{ model.assigned_at.strftime('%Y-%m-%d %H:%M') if model.assigned_at else '' }}</div>{% endif %}
+          {% if model.outcome %}<div><strong>Outcome:</strong> {{ model.outcome.replace('_', ' ') }}</div>{% endif %}
+          {% if model.action_taken %}<div style="white-space: pre-wrap;"><strong>Action taken:</strong> {{ model.action_taken }}</div>{% endif %}
+        </div>
+      {% endif %}
       {% if model.summary %}
         <div class="mb-3 p-3 rounded" style="background:#f8fafc; white-space: pre-wrap;"><strong>Handoff summary</strong>
 {{ model.summary }}</div>

@@ -16,6 +16,7 @@ import datetime as dt
 import decimal
 import html as _html
 import logging
+import re
 import uuid
 from pathlib import Path
 
@@ -23,12 +24,22 @@ import httpx
 from markupsafe import Markup
 from sqladmin import Admin, BaseView, ModelView, action, expose
 from sqladmin.authentication import AuthenticationBackend
-from sqlalchemy import select
+from sqladmin.filters import BooleanFilter, StaticValuesFilter
+from sqlalchemy import func, select
+from starlette.datastructures import URL
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 from wtforms import SelectField
 
 from app.admin_assistant import ASSISTANT_VIEWS
+from app.admin_audit import (
+    AuditedViews,
+    audit_read,
+    audit_second_factor,
+    audit_sign_in,
+    audit_sign_out,
+    sign_in_blocked,
+)
 from app.admin_cards import CARD_VIEWS
 from app.admin_developers import DEVELOPER_VIEWS
 from app.admin_distribution import DISTRIBUTION_VIEWS
@@ -40,6 +51,8 @@ from app.admin_owner import OWNER_VIEWS, platform_listing_filter
 from app.admin_pages import PW_PAGE, TWO_FACTOR_PAGE
 from app.admin_pricing import PRICING_VIEWS
 from app.admin_sukuk import SUKUK_VIEWS
+from app.admin_test_data import TEST_DATA_VIEWS
+from app.admin_test_data import set_flags as set_test_flags
 from app.admin_transfers import TRANSFER_VIEWS
 from app.admin_withdrawals import WITHDRAWAL_VIEWS
 from app.core.audit import write_audit
@@ -47,6 +60,8 @@ from app.core.config import get_settings
 from app.core.db import get_engine, get_sessionmaker, session_scope
 from app.core.errors import AppError
 from app.models import (
+    BankStatementImport,
+    BankStatementLine,
     BrokerCode,
     BrokerCommission,
     BrokerReferral,
@@ -63,6 +78,7 @@ from app.models import (
     FamilyGroup,
     FamilyMember,
     FamilyTransfer,
+    GatewayMessage,
     InstallmentPayment,
     InstallmentPlan,
     Investment,
@@ -77,8 +93,10 @@ from app.models import (
     PaymentCustomer,
     PlatformBankAccount,
     PlatformSetting,
+    Project,
     Property,
     PropertyMilestone,
+    ReconciliationMatch,
     SavedPaymentMethod,
     ScheduledGift,
     SecondaryListing,
@@ -117,8 +135,9 @@ LEGACY_PROPERTY_CREATE = "/property/create"
 LEGACY_DISTRIBUTION_CREATE = "/distribution/create"
 
 
-class AdminOnlyModelView(ModelView):
-    """Base for EVERY data view: full admins only.
+class AdminOnlyModelView(AuditedViews, ModelView):
+    """Base for EVERY data view: full admins only. Every create / edit / delete / export is
+    audited (``app/admin_audit.py``, DF-21).
 
     Content editors (Step 3) log into the panel but see and reach nothing except the
     Listing Editor. SQLAdmin consults ``is_accessible`` on list / details / create / edit /
@@ -137,16 +156,20 @@ class AdminAuth(AuthenticationBackend):
 
     async def login(self, request: Request) -> bool:
         form = await request.form()
-        email = str(form.get("username", "")).strip().lower()
+        email = str(form.get("username", "")).strip().lower()[:254]
         password = str(form.get("password", ""))
+        if await sign_in_blocked(request):
+            return False  # too many refused attempts from this address: not even checked
         async with session_scope() as session:
             try:
                 user = await auth_service.authenticate(session, email=email, password=password)
             except Exception:
-                return False
-            roles = await auth_service.get_roles(session, user.id)
-            if not (PANEL_ROLES & set(roles)):
-                return False
+                user = None
+            roles = await auth_service.get_roles(session, user.id) if user else []
+        if user is None or not (PANEL_ROLES & set(roles)):
+            await audit_sign_in(request, ok=False, user_id=user.id if user else None, email=email)
+            return False
+        async with session_scope() as session:
             # Roles are stored in the signed session cookie; every view / action re-checks
             # them (see AdminOnlyModelView + the Listing Editor), so a content editor can
             # never reach money, users, KYC, roles, settings or audit screens.
@@ -161,9 +184,18 @@ class AdminAuth(AuthenticationBackend):
                     "admin_mfa_pending": await mfa_service.is_enabled(session, user.id),
                 }
             )
+        await audit_sign_in(
+            request,
+            ok=True,
+            user_id=user.id,
+            email=user.email,
+            second_factor=bool(request.session.get("admin_mfa_pending")),
+        )
         return True
 
     async def logout(self, request: Request) -> bool:
+        if request.session.get("admin_id"):
+            await audit_sign_out(request)
         request.session.clear()
         return True
 
@@ -230,7 +262,25 @@ def _fmt_property_source(m) -> Markup:
     ).format(id=m.id, owner=m.owner_id)
 
 
+def _developer_link(view, request: Request, obj, prop: str) -> URL:
+    """A saved developer has no model page: its link opens the Developers profile page."""
+    if prop == "developer":
+        dev_id = getattr(obj, "developer_id", None)
+        return URL(f"/admin/developers/profile/{dev_id}") if dev_id else URL()
+    return ModelView._url_for_details_with_prop(view, request, obj, prop)
+
+
+def _audit_value(model, key: str):
+    """A form value for the audit, comparable before and after: a link is its id."""
+    if key in ("project", "developer"):
+        value = getattr(model, f"{key}_id", None)
+    else:
+        value = getattr(model, key, None)
+    return None if value is None else str(value)
+
+
 class PropertyAdmin(AdminOnlyModelView, model=Property):
+    audits_itself = True  # writes its own audit rows (after_model_change)
     name = "Property"
     name_plural = "Properties"
     icon = "fa-solid fa-building"
@@ -241,12 +291,31 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
         Property.status,
         Property.total_value,
         Property.funding_progress,
+        Property.developer,
+        Property.project,
         Property.owner_id,
+        Property.is_test,
         Property.created_at,
     ]
+    column_filters = [BooleanFilter(Property.is_test, "Test listing")]
     column_searchable_list = [Property.title, Property.slug]
     column_sortable_list = [Property.created_at, Property.status, Property.total_value]
     column_default_sort = [(Property.created_at, True)]
+
+    @action(
+        name="mark-test",
+        label="Mark as test data",
+        confirmation_message="Mark the selected listing(s) as test listings? Reports leave out "
+        "everything on them.",
+        add_in_detail=True,
+        add_in_list=True,
+    )
+    async def mark_test(self, request: Request) -> RedirectResponse:
+        return await _test_flag(self, request, "property", True)
+
+    @action(name="unmark-test", label="Not test data", add_in_detail=True, add_in_list=True)
+    async def unmark_test(self, request: Request) -> RedirectResponse:
+        return await _test_flag(self, request, "property", False)
 
     def list_query(self, request: Request):
         # What the platform lists. An owner's submission is "under listing", not listed: it
@@ -261,7 +330,11 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
     list_template = "admin/property_list.html"
     can_edit = True
     can_delete = True  # guarded: refused while investors hold units; files cleaned up
-    form_overrides = {"model": SelectField, "property_type": SelectField}
+    form_overrides = {
+        "model": SelectField,
+        "property_type": SelectField,
+        "construction_status": SelectField,
+    }
     # Labels + help text come from the same spec the Listing Editor renders, so the raw
     # form reads the same way for a non-technical owner.
     column_labels = {getattr(Property, f.name): f.label for f in listing_service.CORE_FIELDS} | {
@@ -270,6 +343,9 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
         Property.content: "Structured content JSON (managed in the Listing Editor)",
         Property.fees: "Per-listing fee overrides JSON (technical)",
         Property.owner_id: "Source (owner-submitted or platform)",
+        # not the Listing Editor's "Construction status" text card: the stage, for reports
+        Property.construction_status: "Construction stage",
+        Property.is_test: "Test listing",
     }
     form_args = {f.name: {"description": f.description} for f in listing_service.CORE_FIELDS} | {
         "model": {
@@ -286,6 +362,20 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
         "slug": {
             "description": "Auto-generated from the title; change only if you know why. "
             "Letters, digits and dashes. Example: marina-bay-residences-2br"
+        },
+        "approved_value": {
+            "description": "The value the team approved, in USD. Leave empty until one is "
+            "approved: the listing's Total value is used meanwhile, marked as not approved."
+        },
+        "construction_status": {
+            "choices": [
+                ("planned", "Planned"),
+                ("under_construction", "Under construction"),
+                ("completed", "Completed"),
+                ("ready", "Ready"),
+            ],
+            "description": "Where the building stands. A new listing starts Ready (ready "
+            "models) or Planned (off-plan); keep it up to date.",
         },
     }
     form_widget_args = {
@@ -330,6 +420,13 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
         Property.content,
         Property.fees,
         Property.owner_id,
+        # DF-11: the project the team files this listing under. The developer is not on the
+        # form: it follows the developer the listing names (app.models.listing_links).
+        Property.project,
+        # DF-12: who approved it and when are recorded on save; the currency is USD and is
+        # not on the form (every money flow assumes it)
+        Property.approved_value,
+        Property.construction_status,
     ]
     column_details_exclude_list = [Property.documents]
 
@@ -393,12 +490,47 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
                     )
         elif total_units is not None and not self._same(total_units, model.total_units):
             data["available_units"] = int(total_units)
+        self._approval(data, model, request)
+        await self._check_project(data, model)
         # Snapshot for the audit row written after a successful save.
         request.state.property_before = {
-            k: (None if getattr(model, k, None) is None else str(getattr(model, k)))
-            for k in data
-            if hasattr(model, k)
+            k: _audit_value(model, k) for k in data if hasattr(model, k)
         }
+
+    _url_for_details_with_prop = _developer_link
+
+    @staticmethod
+    async def _check_project(data: dict, model: Property) -> None:
+        """DF-11: a listing is filed only under a project of its own developer (or one with no
+        developer)."""
+        project_id = data.get("project")
+        if not project_id:
+            return
+        async with session_scope() as session:
+            owner = await session.scalar(
+                select(Project.developer_id).where(Project.id == uuid.UUID(str(project_id)))
+            )
+        if owner is not None and model.developer_id is not None and owner != model.developer_id:
+            raise ValueError(
+                "That project belongs to another developer than the one this listing names."
+            )
+
+    @staticmethod
+    def _approval(data: dict, model: Property, request: Request) -> None:
+        """DF-12: an approved value records who approved it and when; clearing it clears both."""
+        if "approved_value" not in data:
+            return
+        value = data["approved_value"]
+        if value is not None:
+            if not value.is_finite() or value <= 0 or value >= decimal.Decimal("1e16"):
+                raise ValueError("Approved value must be more than zero, or empty.")
+            value = data["approved_value"] = value.quantize(decimal.Decimal("0.01"))
+        if value is None:
+            data["approved_value_at"] = data["approved_value_by"] = None
+        elif model.approved_value is None or not PropertyAdmin._same(value, model.approved_value):
+            actor = request.session.get("admin_id")
+            data["approved_value_at"] = dt.datetime.now(dt.UTC)
+            data["approved_value_by"] = uuid.UUID(actor) if actor else None
 
     async def after_model_change(
         self, data: dict, model: Property, is_created: bool, request: Request
@@ -520,6 +652,118 @@ class PropertyAdmin(AdminOnlyModelView, model=Property):
         return await self._moderate(request, "close")
 
 
+class ProjectAdmin(AdminOnlyModelView, model=Project):
+    """A developer's projects (Control Center DF-11). Entered by the team; a listing is filed
+    under one from its own form (Property -> Project). Every change is audited."""
+
+    audits_itself = True  # writes its own audit rows (after_model_change)
+
+    name = "Project"
+    name_plural = "Projects"
+    icon = "fa-solid fa-city"
+    column_list = [
+        Project.name,
+        Project.developer,
+        Project.stage,
+        Project.value,
+        Project.currency,
+        Project.updated_at,
+    ]
+    column_searchable_list = [Project.name]
+    column_sortable_list = [Project.name, Project.updated_at]
+    column_default_sort = [(Project.name, False)]
+    form_columns = [Project.developer, Project.name, Project.stage, Project.value, Project.currency]
+    form_overrides = {"stage": SelectField}
+    form_args = {
+        "stage": {
+            "choices": [
+                ("planned", "Planned"),
+                ("under_construction", "Under construction"),
+                ("completed", "Completed"),
+                ("ready", "Ready"),
+            ]
+        },
+        "currency": {"description": "Three letters, e.g. USD.", "default": "USD"},
+        "value": {"description": "The project's total value, in its currency (optional)."},
+    }
+    column_labels = {Project.value: "Value"}
+    _url_for_details_with_prop = _developer_link
+    can_create = True
+    can_edit = True
+    can_delete = True
+
+    @staticmethod
+    def _snapshot(model: Project) -> dict:
+        return {
+            "name": model.name,
+            "developer_id": None if model.developer_id is None else str(model.developer_id),
+            "stage": model.stage,
+            "value": None if model.value is None else str(model.value),
+            "currency": model.currency,
+        }
+
+    async def on_model_change(
+        self, data: dict, model: Project, is_created: bool, request: Request
+    ) -> None:
+        name = str(data.get("name") or "").strip()
+        if not name:
+            raise ValueError("Name is required.")
+        data["name"] = name
+        currency = str(data.get("currency") or "USD").strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ValueError("Currency: three letters, e.g. USD.")
+        data["currency"] = currency
+        value = data.get("value")
+        if value is not None and (
+            not value.is_finite() or value <= 0 or value >= decimal.Decimal("1e16")
+        ):
+            raise ValueError("Value must be more than zero (and a real amount).")
+        dev = data.get("developer") or None
+        async with session_scope() as session:
+            clash = await session.scalar(
+                select(Project.id).where(
+                    func.lower(Project.name) == name.lower(),
+                    Project.developer_id.is_(None)
+                    if dev is None
+                    else Project.developer_id == uuid.UUID(str(dev)),
+                    Project.id != (None if is_created else model.id),
+                )
+            )
+        if clash is not None:
+            raise ValueError(f"This developer already has a project called “{name}”.")
+        request.state.project_before = None if is_created else self._snapshot(model)
+
+    async def after_model_change(
+        self, data: dict, model: Project, is_created: bool, request: Request
+    ) -> None:
+        actor = request.session.get("admin_id")
+        async with session_scope() as session:
+            await write_audit(
+                session,
+                action="project.created" if is_created else "project.updated",
+                entity_type="project",
+                entity_id=str(model.id),
+                actor_id=uuid.UUID(actor) if actor else None,
+                before=getattr(request.state, "project_before", None),
+                after=self._snapshot(model),
+            )
+
+    async def on_model_delete(self, model: Project, request: Request) -> None:
+        request.state.project_before = self._snapshot(model)
+
+    async def after_model_delete(self, model: Project, request: Request) -> None:
+        actor = request.session.get("admin_id")
+        async with session_scope() as session:
+            await write_audit(
+                session,
+                action="project.deleted",
+                entity_type="project",
+                entity_id=str(model.id),
+                actor_id=uuid.UUID(actor) if actor else None,
+                before=getattr(request.state, "project_before", None),
+            )
+
+
 class PropertyMilestoneAdmin(AdminOnlyModelView, model=PropertyMilestone):
     name = "Property Milestone"
     icon = "fa-solid fa-flag-checkered"
@@ -557,6 +801,14 @@ class PropertyMilestoneAdmin(AdminOnlyModelView, model=PropertyMilestone):
     can_delete = True
 
 
+async def _test_flag(view, request: Request, kind: str, value: bool) -> RedirectResponse:
+    """DF-02: the Mark as test data / Not test data actions (audited in the service)."""
+    pks = [p for p in request.query_params.get("pks", "").split(",") if p]
+    await set_test_flags(request, kind=kind, ids=pks, value=value)
+    referer = request.headers.get("Referer")
+    return RedirectResponse(referer or request.url_for("admin:list", identity=view.identity), 302)
+
+
 class UserAdmin(AdminOnlyModelView, model=User):
     name = "User"
     icon = "fa-solid fa-user"
@@ -566,10 +818,19 @@ class UserAdmin(AdminOnlyModelView, model=User):
         User.full_name,
         User.active_role,
         User.email_verified,
+        User.country_of_residence,
+        User.signup_source,
+        User.is_test,
         User.closed_at,
         User.created_at,
     ]
-    column_labels = {User.closed_at: "Closed on"}
+    column_filters = [BooleanFilter(User.is_test, "Test account")]
+    column_labels = {
+        User.is_test: "Test account",
+        User.closed_at: "Closed on",
+        User.country_of_residence: "Country of residence",
+        User.signup_source: "Signed up via",
+    }
     column_searchable_list = [User.email]
     column_sortable_list = [User.email, User.created_at]
     can_create = False
@@ -577,7 +838,17 @@ class UserAdmin(AdminOnlyModelView, model=User):
     can_delete = False
     # an account is closed and reopened by the two actions below (they end its sessions,
     # tell its holder and write the audit row), never by typing a date in the form
-    form_excluded_columns = [User.closed_at, User.closed_reason, User.closed_by]
+    # the country is the holder's answer (an ISO code) and the sign-up source is history:
+    # neither is typed here
+    form_excluded_columns = [
+        User.is_test,  # the Test data actions (audited)
+        User.closed_at,
+        User.closed_reason,
+        User.closed_by,
+        User.country_of_residence,
+        User.residence_asked_at,
+        User.signup_source,
+    ]
 
     async def _set_closed(self, request: Request, closed: bool) -> RedirectResponse:
         pks = [p for p in request.query_params.get("pks", "").split(",") if p]
@@ -615,6 +886,26 @@ class UserAdmin(AdminOnlyModelView, model=User):
     )
     async def close_account(self, request: Request) -> RedirectResponse:
         return await self._set_closed(request, True)
+
+    @action(
+        name="mark-test",
+        label="Mark as test data",
+        confirmation_message="Mark the selected account(s) as test accounts? Reports leave out "
+        "everything they did.",
+        add_in_detail=True,
+        add_in_list=True,
+    )
+    async def mark_test(self, request: Request) -> RedirectResponse:
+        return await _test_flag(self, request, "user", True)
+
+    @action(
+        name="unmark-test",
+        label="Not test data",
+        add_in_detail=True,
+        add_in_list=True,
+    )
+    async def unmark_test(self, request: Request) -> RedirectResponse:
+        return await _test_flag(self, request, "user", False)
 
     @action(
         name="reopen-account",
@@ -804,16 +1095,105 @@ class TransactionAdmin(AdminOnlyModelView, model=Transaction):
         Transaction.type,
         Transaction.amount,
         Transaction.status,
+        Transaction.source_type,
+        Transaction.source_id,
         Transaction.created_at,
     ]
-    column_labels = {Transaction.user: "User"}
+    column_labels = {
+        Transaction.user: "User",
+        Transaction.source_type: "Source",
+        Transaction.source_id: "Source id",
+    }
     column_searchable_list = [User.email]
     can_create = False
     can_edit = False
     can_delete = False  # ledger — append-only, read-only here
 
 
+class GatewayMessageAdmin(AdminOnlyModelView, model=GatewayMessage):
+    """Every Stripe / NOWPayments webhook as it arrived, and what handling it gave (DF-06)."""
+
+    name = "Gateway Message"
+    name_plural = "Gateway Messages"
+    icon = "fa-solid fa-envelope-open-text"
+    column_list = [
+        GatewayMessage.received_at,
+        GatewayMessage.provider,
+        GatewayMessage.channel,
+        GatewayMessage.event_key,
+        GatewayMessage.outcome,
+        GatewayMessage.handled_at,
+    ]
+    column_searchable_list = [GatewayMessage.event_key]
+    column_default_sort = [(GatewayMessage.received_at, True)]
+    # empty outcome: still running, or the handling ended without being saved (rolled back)
+    column_labels = {GatewayMessage.outcome: "Outcome (empty: running, or not saved)"}
+    can_create = False
+    can_edit = False
+    can_delete = False  # the record of what the gateways sent: kept as it is
+
+
+class BankStatementImportAdmin(AdminOnlyModelView, model=BankStatementImport):
+    """Imported statements of the platform's bank accounts (DF-07). Read-only."""
+
+    name = "Bank Statement"
+    name_plural = "Bank Statements"
+    icon = "fa-solid fa-file-invoice-dollar"
+    column_list = [
+        BankStatementImport.imported_at,
+        BankStatementImport.file_name,
+        BankStatementImport.period_from,
+        BankStatementImport.period_to,
+        BankStatementImport.line_count,
+    ]
+    column_default_sort = [(BankStatementImport.imported_at, True)]
+    can_create = False
+    can_edit = False
+    can_delete = False
+
+
+class BankStatementLineAdmin(AdminOnlyModelView, model=BankStatementLine):
+    """Every statement line as the bank wrote it, with its result (DF-07). Read-only."""
+
+    name = "Bank Statement Line"
+    name_plural = "Bank Statement Lines"
+    icon = "fa-solid fa-list-check"
+    column_list = [
+        BankStatementLine.booked_on,
+        BankStatementLine.amount,
+        BankStatementLine.description,
+        BankStatementLine.reference,
+        BankStatementLine.status,
+    ]
+    column_searchable_list = [BankStatementLine.description, BankStatementLine.reference]
+    column_default_sort = [(BankStatementLine.booked_on, True)]
+    can_create = False
+    can_edit = False
+    can_delete = False
+
+
+class ReconciliationMatchAdmin(AdminOnlyModelView, model=ReconciliationMatch):
+    """Statement lines linked to deposits and withdrawals, undone ones kept (DF-07)."""
+
+    name = "Reconciliation Match"
+    name_plural = "Reconciliation Matches"
+    icon = "fa-solid fa-link"
+    column_list = [
+        ReconciliationMatch.matched_at,
+        ReconciliationMatch.target_type,
+        ReconciliationMatch.target_id,
+        ReconciliationMatch.amount,
+        ReconciliationMatch.method,
+        ReconciliationMatch.undone_at,
+    ]
+    column_default_sort = [(ReconciliationMatch.matched_at, True)]
+    can_create = False
+    can_edit = False
+    can_delete = False
+
+
 class PlatformSettingAdmin(AdminOnlyModelView, model=PlatformSetting):
+    audits_itself = True  # writes its own audit rows (after_model_change)
     name = "Platform Setting"
     icon = "fa-solid fa-sliders"
     # The owner edits fee rates here (e.g. platform_fee_pct, management_fee_pct) —
@@ -852,13 +1232,17 @@ class PlatformSettingAdmin(AdminOnlyModelView, model=PlatformSetting):
         # The assistant's switches are safety controls: every change is written to the audit
         # log with who flipped it and from what value. So is how far short of the amount due a
         # crypto purchase may arrive and still complete: a money rule.
+        # Every other setting (fee rates, payout limits and switches...) is audited too (DF-21).
         key = (data.get("key") or getattr(model, "key", "") or "").strip()
         if key.startswith("assistant_"):
             action = "assistant.settings_changed"
         elif key.startswith("crypto_short_tolerance_"):
             action = "payments.settings_changed"
         else:
-            return
+            action = "settings.changed"
+        before = getattr(request.state, "setting_before", None)
+        if not is_created and str(before) == str(data.get("value")):
+            return  # saved with the same value: nothing changed
         actor = request.session.get("admin_id")
         async with session_scope() as session:
             await write_audit(
@@ -867,7 +1251,7 @@ class PlatformSettingAdmin(AdminOnlyModelView, model=PlatformSetting):
                 entity_type="platform_setting",
                 entity_id=key,
                 actor_id=uuid.UUID(actor) if actor else None,
-                before={"value": getattr(request.state, "setting_before", None)},
+                before={"value": before},
                 after={"value": data.get("value")},
                 ip=request.client.host if request.client else None,
             )
@@ -882,8 +1266,14 @@ class OwnershipLedgerAdmin(AdminOnlyModelView, model=OwnershipLedger):
         OwnershipLedger.units,
         OwnershipLedger.unit_price,
         OwnershipLedger.reason,
+        OwnershipLedger.source_type,
+        OwnershipLedger.source_id,
         OwnershipLedger.created_at,
     ]
+    column_labels = {
+        OwnershipLedger.source_type: "Source",
+        OwnershipLedger.source_id: "Source id",
+    }
     can_create = False
     can_edit = False
     can_delete = False  # append-only — units are issued only by the audited service layer
@@ -1033,7 +1423,12 @@ class WithdrawalAdmin(AdminOnlyModelView, model=Withdrawal):
         Withdrawal.created_at,
         Withdrawal.completed_at,
     ]
-    column_labels = {Withdrawal.user: "User", Withdrawal.destination: "Pay to"}
+    column_labels = {
+        Withdrawal.user: "User",
+        Withdrawal.destination: "Pay to",
+        Withdrawal.bank_account_id: "Saved bank account",
+        Withdrawal.crypto_wallet_id: "Saved crypto wallet",
+    }
     column_searchable_list = [User.email]
     column_sortable_list = [Withdrawal.created_at, Withdrawal.status, Withdrawal.amount]
     column_default_sort = [(Withdrawal.created_at, True)]
@@ -1499,7 +1894,14 @@ class BrokerCommissionAdmin(AdminOnlyModelView, model=BrokerCommission):
         BrokerCommission.revenue_amount,
         BrokerCommission.commission_rate,
         BrokerCommission.commission_amount,
+        BrokerCommission.status,
+        BrokerCommission.paid_at,
         BrokerCommission.created_at,
+    ]
+    column_filters = [
+        StaticValuesFilter(
+            BrokerCommission.status, [(s, s) for s in ("accrued", "approved", "paid")], "Status"
+        )
     ]
     column_default_sort = [(BrokerCommission.created_at, True)]
     can_create = False
@@ -1680,6 +2082,7 @@ class InstallmentPaymentAdmin(AdminOnlyModelView, model=InstallmentPayment):
 
 
 class DocumentAdmin(AdminOnlyModelView, model=Document):
+    audits_itself = True  # on_model_delete writes document.deleted
     name = "Document"
     icon = "fa-solid fa-file-lines"
     # Property/user documents (storage seam). Read-only here — files live in the
@@ -1841,6 +2244,7 @@ class TwoFactorView(BaseView):
                 except AppError as exc:
                     await session.rollback()
                     error = exc.message
+            await audit_second_factor(request, ok=not error)
             if not error:
                 request.session["admin_mfa_pending"] = False
                 must_change = request.session.get("admin_must_change")
@@ -2088,6 +2492,12 @@ class RoleDocView(BaseView):
         except Exception:  # noqa: BLE001 — any storage error → not found
             return HTMLResponse("File missing", status_code=404)
         filename = doc.get("filename") or "document"
+        await audit_read(
+            request,
+            kind="role_application",
+            entity_id=rid,
+            detail={"document": i, "filename": filename},
+        )
         return Response(
             content=data,
             media_type=doc.get("content_type") or "application/octet-stream",
@@ -2108,6 +2518,7 @@ def setup_admin(app) -> Admin:
     )
     for view in (
         PropertyAdmin,
+        ProjectAdmin,
         PropertyMilestoneAdmin,
         UserAdmin,
         UserRoleAdmin,
@@ -2116,6 +2527,10 @@ def setup_admin(app) -> Admin:
         InvestmentAdmin,
         WalletAdmin,
         TransactionAdmin,
+        GatewayMessageAdmin,
+        BankStatementImportAdmin,
+        BankStatementLineAdmin,
+        ReconciliationMatchAdmin,
         PlatformSettingAdmin,
         OwnershipLedgerAdmin,
         DistributionAdmin,
@@ -2168,6 +2583,7 @@ def setup_admin(app) -> Admin:
         TwoFactorView,
         RoleDocView,
         *ASSISTANT_VIEWS,
+        *TEST_DATA_VIEWS,
     ):
         admin.add_view(view)
     return admin

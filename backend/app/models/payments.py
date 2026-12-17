@@ -16,6 +16,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     Text,
@@ -83,6 +84,41 @@ class PaymentEvent(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=_NOW
     )
+
+
+class GatewayMessage(Base):
+    """Every message a payment gateway sent us, kept as it arrived (0055, Control Center DF-06).
+
+    Written the moment a webhook arrives, in its own transaction, so it stays even when
+    handling it fails; the outcome is written with the handling itself (so it is only there
+    when the handling was saved), or, on an error, on its own. Whatever the outcome, the body
+    is the bytes the gateway sent (as text), with their SHA-256."""
+
+    __tablename__ = "gateway_messages"
+    __table_args__ = (
+        Index("ix_gateway_messages_received", "received_at"),
+        Index("ix_gateway_messages_event", "provider", "event_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    provider: Mapped[str] = mapped_column(Text, nullable=False)  # stripe | nowpayments
+    channel: Mapped[str] = mapped_column(Text, nullable=False)  # payment | payout
+    received_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=_NOW
+    )
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    body_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    body_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    body_truncated: Mapped[bool] = mapped_column(nullable=False, server_default="false")
+    # the gateway's own id for the event / payment, read from the body when it parses
+    event_key: Mapped[str | None] = mapped_column(Text)
+    # what handling it gave: the status it answered ("processed", "duplicate", ...) or "error"
+    outcome: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[object | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    handled_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SukukCertificate(Base):

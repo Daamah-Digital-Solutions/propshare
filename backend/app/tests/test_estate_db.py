@@ -76,9 +76,7 @@ def _ledger(db, user_id: str, property_id: str, units: int) -> None:
 
 
 def _net(db, user_id: str, property_id: str) -> int:
-    sql = (
-        "SELECT COALESCE(SUM(units),0) FROM ownership_ledger " "WHERE user_id=:u AND property_id=:p"
-    )
+    sql = "SELECT COALESCE(SUM(units),0) FROM ownership_ledger WHERE user_id=:u AND property_id=:p"
     return int(db(sql, u=user_id, p=property_id)[0][0])
 
 

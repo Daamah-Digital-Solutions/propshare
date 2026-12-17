@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import select
 
 from app.api.deps import AdminDep, SessionDep
+from app.core.audit import write_audit
 from app.core.errors import AppError
 from app.models.identity import RoleGrantRequest, User
 from app.schemas.admin import AdminUserOut, GrantRoleIn, RoleDecisionIn, RoleRequestOut
@@ -78,7 +79,7 @@ async def list_role_requests(session: SessionDep, _admin: AdminDep, status: str 
 
 @router.get("/role-requests/{request_id}/documents/{index}/download")
 async def download_role_request_document(
-    request_id: uuid.UUID, index: int, session: SessionDep, _admin: AdminDep
+    request_id: uuid.UUID, index: int, session: SessionDep, admin: AdminDep, request: Request
 ):
     """Stream one uploaded application document (admin-only) for review."""
     req = await session.get(RoleGrantRequest, request_id)
@@ -93,6 +94,16 @@ async def download_role_request_document(
     except storage.StorageNotFound as exc:
         raise AppError("NOT_FOUND", "Document file is missing", status_code=404) from exc
     filename = doc.get("filename") or "document"
+    # DF-21: a member's private document read by staff (committed with the request)
+    await write_audit(
+        session,
+        action="document.viewed",
+        entity_type="role_application",
+        entity_id=str(request_id),
+        actor_id=admin.user_id,
+        after={"document": index, "filename": filename, "path": request.url.path},
+        ip=request.client.host if request.client else None,
+    )
     return Response(
         content=data,
         media_type=doc.get("content_type") or "application/octet-stream",

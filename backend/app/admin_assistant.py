@@ -19,10 +19,12 @@ import uuid
 
 from markupsafe import Markup
 from sqladmin import BaseView, ModelView, action, expose
+from sqladmin.filters import StaticValuesFilter
 from sqlalchemy import Integer, cast, func, select
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from app.admin_audit import AuditedViews
 from app.admin_listing import is_full_admin
 from app.core import crypto
 from app.core.audit import write_audit
@@ -51,7 +53,9 @@ def _admin_only(request: Request) -> bool:
     return bool(request.session.get("admin_id")) and is_full_admin(request)
 
 
-class _AdminOnly(ModelView):
+class _AdminOnly(AuditedViews, ModelView):
+    """Every create / edit / delete / export is audited (``app/admin_audit.py``, DF-21)."""
+
     def is_accessible(self, request: Request) -> bool:
         return _admin_only(request)
 
@@ -67,6 +71,9 @@ def _fmt_cost(m: AssistantConversation, _a) -> str:
 
 
 class AssistantConversationAdmin(_AdminOnly, model=AssistantConversation):
+    # a delete is the retention delete: the permanent audit keeps that it happened, not what
+    # the visitor wrote or who they were
+    audit_hidden = ("title", "visitor_key", "summary")
     name = "Assistant Conversation"
     name_plural = "Assistant Conversations"
     icon = "fa-solid fa-comments"
@@ -236,6 +243,14 @@ def _fmt_ticket_no(m: SupportTicket, _a) -> Markup:
     return Markup(f"<strong>{_html.escape(m.ticket_no or '')}</strong>")
 
 
+# DF-16: where the record a ticket is about opens in the admin panel
+_LINKED_PAGES = {
+    "payment": "/admin/payment/details/{id}",
+    "withdrawal": "/admin/withdrawal/details/{id}",
+    "installment_payment": "/admin/installment-payment/details/{id}",
+}
+
+
 class SupportTicketAdmin(_AdminOnly, model=SupportTicket):
     name = "Support Ticket"
     name_plural = "Support Tickets"
@@ -252,7 +267,31 @@ class SupportTicketAdmin(_AdminOnly, model=SupportTicket):
         SupportTicket.source,
         SupportTicket.user_id,
         SupportTicket.contact_email,
+        SupportTicket.assigned_to,
+        SupportTicket.linked_type,
+        SupportTicket.outcome,
     ]
+    # sqladmin wants filter objects here, never bare columns (a bare column breaks the list)
+    column_filters = [
+        StaticValuesFilter(
+            SupportTicket.kind, [("support", "Member ticket"), ("ops_case", "Case")], "Kind"
+        ),
+        StaticValuesFilter(SupportTicket.status, [(s, s) for s in ticket_service.STATUSES]),
+        StaticValuesFilter(
+            SupportTicket.category,
+            [(c, c) for c in (*ticket_service.TICKET_CATEGORIES, "reconciliation", "support")],
+        ),
+        StaticValuesFilter(
+            SupportTicket.linked_type,
+            [
+                (k, k)
+                for k in ("payment", "withdrawal", "installment_payment", "reconciliation_check")
+            ],
+            "About",
+        ),
+        StaticValuesFilter(SupportTicket.outcome, [(o, o) for o in ticket_service.OUTCOMES]),
+    ]
+    column_labels = {SupportTicket.linked_type: "About", SupportTicket.assigned_to: "Assigned to"}
     column_default_sort = [(SupportTicket.created_at, True)]
     column_searchable_list = [
         SupportTicket.ticket_no,
@@ -285,6 +324,13 @@ class SupportTicketAdmin(_AdminOnly, model=SupportTicket):
                 for m in msgs
             ]
         ticket._thread = thread  # type: ignore[attr-defined]
+        ticket._linked_url = (
+            _LINKED_PAGES.get(ticket.linked_type or "", "").format(  # type: ignore[attr-defined]
+                id=ticket.linked_id
+            )
+            if ticket.linked_id
+            else ""
+        )
         ticket._transcript_url = (  # type: ignore[attr-defined]
             f"/admin/assistant-conversation/details/{ticket.conversation_id}"
             if ticket.conversation_id
@@ -307,6 +353,33 @@ class SupportTicketAdmin(_AdminOnly, model=SupportTicket):
         return RedirectResponse(
             referer or request.url_for("admin:list", identity=self.identity), 302
         )
+
+    async def _assign(self, request: Request, to_me: bool) -> RedirectResponse:
+        pks = [p for p in request.query_params.get("pks", "").split(",") if p]
+        actor = _actor(request)
+        async with session_scope() as session:
+            for pk in pks:
+                try:
+                    await ticket_service.assign(
+                        session,
+                        actor_id=actor,
+                        ticket_id=uuid.UUID(pk),
+                        assignee_id=actor if to_me else None,
+                    )
+                except (AppError, ValueError):
+                    continue
+        referer = request.headers.get("Referer")
+        return RedirectResponse(
+            referer or request.url_for("admin:list", identity=self.identity), 302
+        )
+
+    @action(name="ticket_take", label="Assign to me", add_in_detail=True, add_in_list=True)
+    async def ticket_take(self, request: Request) -> RedirectResponse:
+        return await self._assign(request, True)
+
+    @action(name="ticket_release", label="Unassign", add_in_detail=True, add_in_list=True)
+    async def ticket_release(self, request: Request) -> RedirectResponse:
+        return await self._assign(request, False)
 
     @action(
         name="ticket_in_progress", label="Mark in progress", add_in_detail=True, add_in_list=True
@@ -364,6 +437,8 @@ button{{padding:8px 14px;border-radius:8px;border:1px solid #198653;background:#
 <label><input type="checkbox" name="internal" value="1"> Internal note (staff only; the owner never sees it and is not notified)</label>
 <label>Status after sending</label><select name="status"><option value="">Keep as is (public replies become "waiting for user")</option>
 <option value="in_progress">In progress</option><option value="waiting_user">Waiting for user</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select>
+<label>Action taken (optional, staff only)</label><textarea name="action_taken" rows="3" maxlength="2000"></textarea>
+<label>Outcome (optional)</label><select name="outcome"><option value="">Not set</option>{outcomes}</select>
 <button type="submit">Send</button> <a href="/admin/support-ticket/details/{ticket_id}">Back to ticket</a></form></div></div></body></html>"""
 
 
@@ -405,6 +480,8 @@ class TicketReplyView(BaseView):
                         body=str(form.get("body") or ""),
                         internal=bool(form.get("internal")),
                         new_status=str(form.get("status") or "") or None,
+                        action_taken=str(form.get("action_taken") or "") or None,
+                        outcome=str(form.get("outcome") or "") or None,
                     )
                     return RedirectResponse(
                         f"/admin/support-ticket/details/{ticket_id}", status_code=303
@@ -415,6 +492,10 @@ class TicketReplyView(BaseView):
             ticket_no=_html.escape(ticket_no),
             subject=_html.escape(subject),
             ticket_id=ticket_id,
+            outcomes="".join(
+                f'<option value="{o}">{o.replace("_", " ").capitalize()}</option>'
+                for o in ticket_service.OUTCOMES
+            ),
             error=f'<p class="err">{_html.escape(error)}</p>' if error else "",
         )
         return HTMLResponse(html, status_code=400 if error else 200)

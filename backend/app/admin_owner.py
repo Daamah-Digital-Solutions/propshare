@@ -25,6 +25,7 @@ from sqlalchemy import and_, func, or_, select
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from app.admin_audit import audit_read
 from app.admin_listing import _STYLE, is_full_admin
 from app.core.config import get_settings
 from app.core.db import session_scope
@@ -666,6 +667,12 @@ class OwnerDocumentView(BaseView):
         except Exception:  # noqa: BLE001 — any storage error → not found
             return HTMLResponse("File missing", status_code=404)
         filename = doc.file_url.rsplit("/", 1)[-1] or "document"
+        await audit_read(
+            request,
+            kind="document",
+            entity_id=doc_id,
+            detail={"property_id": str(doc.property_id), "filename": filename},
+        )
         return Response(
             content=data,
             media_type=document_service.content_type_for(doc.file_url),

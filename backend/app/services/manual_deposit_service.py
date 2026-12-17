@@ -125,6 +125,8 @@ async def admin_confirm(
         user_id=payment.user_id,
         amount=payment.amount,
         reference_id=payment.id,
+        source_type="payment",
+        source_id=payment.id,
         tx_type=TransactionType.deposit,
         payment_method=None,
         description=f"Bank transfer deposit{f' — ref {ref}' if ref else ''}",

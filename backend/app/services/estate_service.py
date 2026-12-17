@@ -739,6 +739,8 @@ async def _move_money(
         session,
         user_id=from_user,
         reference_id=ref_id,
+        source_type="estate_transfer",
+        source_id=ref_id,
         line_items=[
             (TransactionType.estate_transfer, amount, "Transferred to a designated beneficiary")
         ],
@@ -749,6 +751,8 @@ async def _move_money(
         user_id=to_user,
         amount=amount,
         reference_id=ref_id,
+        source_type="estate_transfer",
+        source_id=ref_id,
         tx_type=TransactionType.estate_transfer,
         description="Received as a designated beneficiary",
         actor_id=actor_id,
@@ -783,6 +787,8 @@ def _move(
             unit_price=prop.unit_price,
             reason="estate_transfer_out",
             ref_id=ref_id,
+            source_type="estate_transfer",
+            source_id=ref_id,
         )
     )
     session.add(
@@ -795,6 +801,8 @@ def _move(
             reason="estate_transfer_in",
             fee_rate=fee_rate,
             ref_id=ref_id,
+            source_type="estate_transfer",
+            source_id=ref_id,
         )
     )
 

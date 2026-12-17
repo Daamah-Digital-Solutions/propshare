@@ -44,6 +44,7 @@ from app.models import (
     OwnershipLedger,
     Property,
     PropertyMilestone,
+    listing_links,
 )
 from app.models.base import InvestmentStatus, MilestoneStatus, PropertyStatus
 from app.schemas.milestone import MILESTONE_STATUSES
@@ -1574,6 +1575,11 @@ def with_terms(content: dict, form: dict) -> dict:
     return c
 
 
+# DF-13: read a valuation card's report date (re-exported; the history is kept at flush time by
+# app.models.listing_links, whichever path writes the card)
+valuation_date = listing_links.valuation_date
+
+
 async def apply_content(
     session: AsyncSession,
     *,
@@ -1584,7 +1590,12 @@ async def apply_content(
 ) -> Property:
     before = (prop.content or {}).get(section)
     prop.content = new_content
-    await session.flush()
+    # who saved it, for a valuation history row written by this flush (app.models.listing_links)
+    session.info[listing_links.ACTOR_KEY] = (actor_id, "listing_editor")
+    try:
+        await session.flush()
+    finally:
+        session.info.pop(listing_links.ACTOR_KEY, None)
     await write_audit(
         session,
         action="property.content.update",

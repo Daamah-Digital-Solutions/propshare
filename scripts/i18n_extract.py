@@ -57,7 +57,7 @@ def is_ui_text(s: str, paired: bool = False) -> bool:
         return False
     if re.match(r"^[MmLlCcHhVvZz]\s*-?[\d.]", s) or re.fullmatch(r"[dMyHhms ,:/.\-]+", s):
         return False  # an SVG path or a date-format pattern, never shown as text
-    if re.match(r"^(else|if|return|const|let|await|case|import|from|type|interface|function)\b", s) or re.search(r"[(]\w*[)]$|\w\.\w+\(|\b(as|in) const\b", s):
+    if re.match(r"^(else|if|return|const|let|await|case|import|export|from|type|interface|function)\b", s) or re.search(r"[(]\w*[)]$|\w\.\w+\(|\b(as|in) const\b", s):
         return False  # code around a JSX expression
     if CODEISH.search(re.sub(r"\{\d+\}", "", s)):
         return False  # a TypeScript fragment the JSX-text pattern caught (generics etc.)
@@ -102,13 +102,20 @@ def py_text(chain: str) -> str:
     return re.sub(r"\{[^{}]*\}", rep, unescape(text))
 
 
+COLUMN_NAMES: set = set()  # report column names: text even when they end in (USD) or (UTC)
+
+
 def server_strings():
     """English the API sends and the pages show as is: AppError messages, notification titles
     and messages, descriptions, labels. An f-string becomes a template."""
     out = set(EXTRA)
     backend = os.path.join(ROOT, "..", "backend", "app")
     err = re.compile(r"""AppError\(\s*["'][A-Z_0-9]+["']\s*,""" + PY_CHAIN)
-    named = re.compile(r"\b(?:title|message|description|label|email_subject)\s*=\s*\(?" + PY_CHAIN)
+    named = re.compile(
+        r"\b(?:title|message|description|label|email_subject|meaning|calculation|waits|active_words)"
+        r"\s*=\s*\(?"
+        + PY_CHAIN
+    )
     item = re.compile(r"""^\s*"[a-z_]+":\s*"([A-Z][^"\n]*)",\s*$""", re.M)
     for dirpath, _dirs, files in os.walk(backend):
         if any(x in dirpath for x in ("tests", "knowledge", "__pycache__", "assistant", "llm", "alembic")):
@@ -122,6 +129,40 @@ def server_strings():
                     out.add(py_text(m.group(1)))
             if fn.endswith("_service.py"):
                 out.update(item.findall(src))
+            if fn == "field_words.py":  # the report column names the dictionary explains
+                COLUMN_NAMES.update(re.findall(r'^\s*"([^"\n]+)":\s*Field\(', src, re.M))
+            if fn == "kpis.py":  # the executive dashboard's figures, columns, tables, screens
+                out.update(kpi_strings(src))
+    return out
+
+
+# kpis.py's declarations: the argument positions that hold words (the rest is SQL and keys)
+KPI_POSITIONS = {
+    "Figure": (2, 3),
+    "Col": (1,),
+    "Table": (1,),
+    "Screen": (2,),
+    "_inv": (2, 3),
+    "_prop": (2, 3),
+    "_parties": (2, 3, 4, 5),
+}
+KPI_NAMED = {"label", "words", "title"}
+
+
+def kpi_strings(src: str) -> set:
+    """The words of the dashboard as kpis.py declares them, by position or by name."""
+    import ast
+
+    out = set()
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        args = [node.args[i] for i in KPI_POSITIONS.get(name, ()) if i < len(node.args)]
+        args += [k.value for k in node.keywords if k.arg in KPI_NAMED]
+        for a in args:
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                out.add(a.value)
     return out
 
 
@@ -214,6 +255,7 @@ def ui_strings():
     ignore = set(json.load(io.open(path, encoding="utf-8"))) if os.path.exists(path) else set()
     paired |= set(EXTRA)
     out = {norm(s) for s in found if is_ui_text(s, s in paired)} - ignore
+    out |= {norm(s) for s in COLUMN_NAMES}
     return sorted(out)
 
 

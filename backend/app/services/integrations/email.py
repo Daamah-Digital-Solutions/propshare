@@ -60,8 +60,7 @@ def _paragraphs_html(paragraphs: list[str]) -> str:
             continue
         safe = _linkify(htmllib.escape(para.strip()))
         blocks.append(
-            f'<p style="margin:0 0 16px;color:{_INK};font-size:15px;'
-            f'line-height:1.65;">{safe}</p>'
+            f'<p style="margin:0 0 16px;color:{_INK};font-size:15px;line-height:1.65;">{safe}</p>'
         )
     return "\n".join(blocks)
 
