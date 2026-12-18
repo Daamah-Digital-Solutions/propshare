@@ -58,6 +58,7 @@ from app.schemas.auth import (
     WalletSummary,
 )
 from app.services import auth_service, email_change_service, mfa_service
+from app.services.control.access import staff_roles_of
 from app.services.integrations import oauth
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -138,6 +139,7 @@ async def _build_me(session: SessionDep, user: User) -> MeOut:
         total_invested=str(w.total_invested if w else 0),
         total_returns=str(w.total_returns if w else 0),
     )
+    staff = bool(await staff_roles_of(session, user.id))
     return MeOut(
         id=user.id,
         email=user.email,
@@ -150,7 +152,9 @@ async def _build_me(session: SessionDep, user: User) -> MeOut:
         kyc_status=str(kyc.scalar_one_or_none() or "pending"),
         wallet=wallet_summary,
         country_of_residence=user.country_of_residence,
-        residence_prompt=auth_service.residence_prompt(user),
+        # staff are not asked: the question is for members
+        residence_prompt=auth_service.residence_prompt(user) and not staff,
+        staff=staff,
     )
 
 

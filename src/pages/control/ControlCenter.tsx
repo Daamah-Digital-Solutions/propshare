@@ -296,7 +296,21 @@ function Shell({ me, children }: { me: CcMe; children: ReactNode }) {
           </div>
         </header>
         <main className="flex-1 p-4 md:p-8">
-          <div className="mx-auto w-full max-w-[1400px]">{children}</div>
+          <div className="mx-auto w-full max-w-[1400px]">
+            {me.two_factor === false && (
+              <p
+                className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+                data-testid="cc-two-factor-tip"
+              >
+                <LockKeyhole className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>For extra protection, turn on two-factor sign-in for your account.</span>
+                <Link to="/settings" className="font-medium text-primary underline-offset-4 hover:underline">
+                  Account settings
+                </Link>
+              </p>
+            )}
+            {children}
+          </div>
         </main>
       </div>
     </div>

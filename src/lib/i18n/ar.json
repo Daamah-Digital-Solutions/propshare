@@ -8651,5 +8651,6 @@
  "Revenue, expenses, service providers' fees, the operating result, promotions, or what is incomplete.": "الإيرادات، أو المصروفات، أو رسوم مزودي الخدمات، أو النتيجة التشغيلية، أو العروض الترويجية، أو ما هو غير مكتمل.",
  "The revenue kind, the expense category, the provider, or the record's number for an incomplete line.": "نوع الإيراد، أو فئة المصروف، أو المزود، أو رقم السجل في السطر غير المكتمل.",
  "How many records the line adds up.": "عدد السجلات التي يجمعها السطر.",
- "The line's amount in US dollars; costs are negative.": "مبلغ السطر بالدولار الأمريكي، والتكاليف سالبة."
+ "The line's amount in US dollars; costs are negative.": "مبلغ السطر بالدولار الأمريكي، والتكاليف سالبة.",
+ "For extra protection, turn on two-factor sign-in for your account.": "لمزيد من الحماية، فعّل التحقق بخطوتين لحسابك."
 }

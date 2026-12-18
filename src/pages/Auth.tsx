@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { useAuth } from "@/contexts/AuthContext";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { roleHome } from "@/lib/roles";
+import { signInHome } from "@/lib/roles";
 import { OAUTH_REF_KEY } from "@/lib/referral";
 import { authApi, ApiError } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -32,7 +32,7 @@ const AUTH_TABS = ["login", "register"];
 const Auth = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const { isAuthenticated, userRole, login, register } = useAuth();
+  const { isAuthenticated, user, login, register } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -60,14 +60,15 @@ const Auth = () => {
     if (ref) setReferralCode(ref);
   }, [searchParams]);
 
-  // Redirect once authenticated: back to the page that sent the member here, else to the
-  // dashboard of the role they are using (an LP / broker / owner cannot open /dashboard).
+  // Redirect once authenticated: back to the page that sent the member here, else staff to the
+  // Control Center and members to the dashboard of the role they are using (an LP / broker /
+  // owner cannot open /dashboard).
   useEffect(() => {
     if (isAuthenticated) {
       const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from !== "/auth" ? from : roleHome(userRole), { replace: true });
+      navigate(from && from !== "/auth" ? from : signInHome(user), { replace: true });
     }
-  }, [isAuthenticated, userRole, navigate, location.state]);
+  }, [isAuthenticated, user, navigate, location.state]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();

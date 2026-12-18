@@ -323,6 +323,13 @@ const getNavigationForRole = (role: UserRole): NavSection[] => {
   }
 };
 
+// Platform staff (a staff role or the platform admin): the Control Center, first in the menu.
+const staffNavigation: NavSection = {
+  label: "Management",
+  defaultOpen: true,
+  items: [{ title: "Control Center", url: "/control-center", icon: ShieldCheck }],
+};
+
 // Views a visitor can explore from the always-on switcher. This is a CLIENT-SIDE preview of
 // each role's navigation so anyone (guests included) can see the whole platform; the backend
 // still enforces real roles + KYC on every action, so previewing never grants access.
@@ -340,7 +347,8 @@ export function AppSidebar() {
   // sidebar was shrunk on a wide screen (a phone turned sideways, a tablet) before.
   const collapsed = state === "collapsed" && !isMobile;
   const location = useLocation();
-  const { userRole, authorizedRoles, pendingRoles, switchActiveRole, isAuthenticated, signOut } = useAuth();
+  const { user, userRole, authorizedRoles, pendingRoles, switchActiveRole, isAuthenticated, signOut } =
+    useAuth();
   const navigate = useNavigate();
   const { isInstalled, triggerInstall } = usePwaInstall();
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -361,7 +369,9 @@ export function AppSidebar() {
     }
   };
 
-  const navigation = getNavigationForRole(previewRole);
+  const navigation = user?.staff
+    ? [staffNavigation, ...getNavigationForRole(previewRole)]
+    : getNavigationForRole(previewRole);
 
   // When the sidebar is showing an APPROVAL role's view (Broker / Liquidity Provider) that the
   // signed-in user doesn't actually hold, surface a Request-Access CTA right here so they don't

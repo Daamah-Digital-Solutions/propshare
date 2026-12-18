@@ -74,6 +74,7 @@ from sqlalchemy import select
 from app.api.deps import AdminOrCronDep, DocLang, SessionDep
 from app.core.errors import AppError
 from app.models import StaffRole
+from app.services import mfa_service
 from app.services.control import (
     after_sales,
     archive,
@@ -139,6 +140,8 @@ async def me(staff: StaffDep, session: SessionDep) -> dict:
             for a in AREAS
         },
         "sees": sorted(staff.sees),
+        # two-factor sign-in on for the account: when off, the center suggests turning it on
+        "two_factor": await mfa_service.is_enabled(session, staff.user_id),
     }
 
 

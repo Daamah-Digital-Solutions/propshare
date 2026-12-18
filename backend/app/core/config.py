@@ -192,6 +192,9 @@ class Settings(BaseSettings):
     # after the days below; never served without the asker's sign-in
     cc_export_dir: str = "var/cc-exports"
     cc_export_keep_days: int = 30
+    # the Control Center asks for a two-factor session too (off: staff sign in with their
+    # password and land in the center; an account with two-factor on is still asked its code)
+    cc_require_mfa: bool = False
     # the virus scanner for the records sections' attachments: "host:port" of a clamd daemon
     # (ClamAV); empty: no scanner, a file's type and content are checked only, and it says so
     clamav_address: str = ""

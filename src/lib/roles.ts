@@ -162,8 +162,15 @@ const ROLE_HOME: Record<string, string> = {
   owner: "/owner-dashboard",
   broker: "/broker-dashboard",
   liquidity_provider: "/liquidity-dashboard",
+  admin: "/control-center",
 };
 
 export function roleHome(role: string | null | undefined): string {
   return ROLE_HOME[role ?? ""] ?? "/dashboard";
+}
+
+/** Where a member lands after signing in: platform staff go straight to the Control Center,
+ * everyone else to the dashboard of the role they use. */
+export function signInHome(me: { staff?: boolean; active_role?: string | null } | null | undefined): string {
+  return me?.staff ? "/control-center" : roleHome(me?.active_role);
 }

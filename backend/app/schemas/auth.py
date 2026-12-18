@@ -55,6 +55,8 @@ class MeOut(BaseModel):
     country_of_residence: str | None = None
     # true while the account has no country and was never asked: the site asks once
     residence_prompt: bool = False
+    # holds a Control Center role (a staff role, or the platform admin): the menu links to it
+    staff: bool = False
 
 
 class SwitchRoleIn(BaseModel):

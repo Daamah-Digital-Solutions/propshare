@@ -166,6 +166,8 @@ export interface MeResponse {
   country_of_residence?: string | null;
   /** True while the account has no country and was never asked: the site asks once. */
   residence_prompt?: boolean;
+  /** Holds a Control Center role (a staff role or the platform admin). */
+  staff?: boolean;
 }
 interface TokenResponse {
   access_token: string;

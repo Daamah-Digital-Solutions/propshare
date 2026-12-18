@@ -4,9 +4,11 @@ Checked against the database on every request, never the token alone:
 * the person holds a staff role now (a ``staff_members`` row, or the platform ``admin`` role,
   which is the platform admin);
 * their account is open;
-* two-factor sign-in is on AND this session passed it since it was last turned on (the Control
-  Center shows personal and bank data): a session opened before it was turned on does not
-  count, nor one from before a reset (the access token's ``mfa_at``, kept across refreshes).
+* only when ``CC_REQUIRE_MFA`` is on: two-factor sign-in is on AND this session passed it since
+  it was last turned on: a session opened before it was turned on does not count, nor one from
+  before a reset (the access token's ``mfa_at``, kept across refreshes). Off by default (owner
+  2026-12-19: staff sign in with their password and land in the center); an account that has
+  two-factor on is still asked for its code at sign-in.
 
 Rights come from ``staff_role_areas``: per area ``none`` / ``view`` / ``act`` and a download
 right, the highest any of the person's roles gives. The platform admin's rights are fixed here
@@ -28,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, current_principal
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models import ApprovalLimit, StaffMember, StaffRole, StaffRoleArea, UserMfa, UserRole
 from app.models.base import AppRole
@@ -259,13 +262,8 @@ async def extra_rights(
     return approves, frozenset(previews)
 
 
-async def load_staff(session: AsyncSession, user_id: uuid.UUID, *, mfa_at: int | None) -> Staff:
-    roles = await staff_roles_of(session, user_id)
-    if not roles:
-        raise AppError(
-            "CC_FORBIDDEN", "The Control Center is open to platform staff only.", status_code=403
-        )
-    await account_service.ensure_open_id(session, user_id)
+async def _require_mfa(session: AsyncSession, user_id: uuid.UUID, mfa_at: int | None) -> None:
+    """Two-factor on, and this session passed it since it was last turned on."""
     enabled_at = await session.scalar(
         select(UserMfa.enabled_at).where(
             UserMfa.user_id == user_id, UserMfa.secret_enc.is_not(None)
@@ -283,6 +281,17 @@ async def load_staff(session: AsyncSession, user_id: uuid.UUID, *, mfa_at: int |
             "Sign out and sign in again with your two-factor code to open the Control Center.",
             status_code=403,
         )
+
+
+async def load_staff(session: AsyncSession, user_id: uuid.UUID, *, mfa_at: int | None) -> Staff:
+    roles = await staff_roles_of(session, user_id)
+    if not roles:
+        raise AppError(
+            "CC_FORBIDDEN", "The Control Center is open to platform staff only.", status_code=403
+        )
+    await account_service.ensure_open_id(session, user_id)
+    if get_settings().cc_require_mfa:
+        await _require_mfa(session, user_id, mfa_at)
     email = await session.scalar(select(User.email).where(User.id == user_id)) or ""
     areas, exports, sees = await rights_for(session, roles)
     approves, previews = await extra_rights(session, roles, areas)

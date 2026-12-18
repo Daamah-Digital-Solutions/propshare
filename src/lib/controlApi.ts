@@ -42,6 +42,8 @@ export interface CcMe {
   areas: Record<CcArea, CcAreaRights>;
   /** kinds of data shown unmasked: personal, bank, documents */
   sees: string[];
+  /** two-factor sign-in on for the account (off: the center suggests turning it on) */
+  two_factor?: boolean;
 }
 
 /** Area names and what each covers, in the order the menu shows them. */

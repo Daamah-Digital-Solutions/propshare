@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { authApi, ApiError } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { MfaChallenge } from "@/components/auth/MfaChallenge";
-import { roleHome } from "@/lib/roles";
+import { signInHome } from "@/lib/roles";
 import { OAUTH_REF_KEY } from "@/lib/referral";
 
 /** OAuth redirect target: providers send the user back here with ?code=...
@@ -48,8 +48,8 @@ export default function AuthCallback() {
           return;
         }
         const me = await refresh();
-        // the dashboard of the role they use (an LP / broker / owner cannot open /dashboard)
-        navigate(roleHome(me?.active_role), { replace: true });
+        // staff: the Control Center; members: the dashboard of the role they use
+        navigate(signInHome(me), { replace: true });
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "OAUTH_NOT_CONFIGURED") {
@@ -67,7 +67,7 @@ export default function AuthCallback() {
           <MfaChallenge
             mfaToken={mfaToken}
             onDone={() =>
-              void refresh().then((me) => navigate(roleHome(me?.active_role), { replace: true }))
+              void refresh().then((me) => navigate(signInHome(me), { replace: true }))
             }
             onRestart={() => navigate("/auth", { replace: true })}
           />

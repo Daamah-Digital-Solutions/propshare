@@ -112,8 +112,44 @@ def test_the_database_keeps_the_matrix_sound(db, client):
         )
 
 
+@pytest.fixture
+def mfa_required(monkeypatch):
+    """CC_REQUIRE_MFA on: the Control Center asks for a two-factor session too."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "cc_require_mfa", True)
+
+
 @pytest.mark.asyncio
-async def test_who_may_open_the_control_center(client, db):
+async def test_staff_open_it_with_their_password_by_default(client, db):
+    """Owner 2026-12-19: CC_REQUIRE_MFA is off by default, so a staff member or a platform
+    admin with no two-factor sign-in opens the center; a member with no staff role still does
+    not, nor a closed account."""
+    member, _ = await staff(client, db, "member@x.com", mfa=False, mfa_session=False)
+    r = await client.get("/api/v1/cc/me", headers=member)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "CC_FORBIDDEN"
+
+    fin, _ = await staff(client, db, "fin@x.com", roles=("finance",), mfa=False, mfa_session=False)
+    me = (await client.get("/api/v1/cc/me", headers=fin)).json()
+    assert [r["key"] for r in me["roles"]] == ["finance"] and me["two_factor"] is False
+
+    admin, admin_id = await staff(client, db, "admin@x.com", admin=True, mfa_session=False)
+    me = (await client.get("/api/v1/cc/me", headers=admin)).json()
+    assert [r["key"] for r in me["roles"]] == ["platform_admin"] and me["two_factor"] is True
+
+    # the site sends staff to the center after sign-in and does not ask them for a country
+    a = (await client.get("/api/v1/auth/me", headers=admin)).json()
+    assert a["staff"] is True and a["residence_prompt"] is False
+    m = (await client.get("/api/v1/auth/me", headers=member)).json()
+    assert m["staff"] is False and m["residence_prompt"] is True
+
+    db("UPDATE users SET closed_at = now() WHERE id = :i", i=admin_id)
+    r = await client.get("/api/v1/cc/me", headers=admin)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "ACCOUNT_CLOSED"
+
+
+@pytest.mark.asyncio
+async def test_who_may_open_the_control_center(client, db, mfa_required):
     assert (await client.get("/api/v1/cc/me")).status_code == 401
 
     member, _ = await staff(client, db, "member@x.com")
@@ -225,7 +261,7 @@ def test_the_areas_in_code_and_in_the_migration_are_the_same():
 
 @pytest.mark.asyncio
 async def test_only_a_session_that_passed_the_second_step_opens_it(
-    client, db, cc_keys, monkeypatch
+    client, db, cc_keys, monkeypatch, mfa_required
 ):
     """The real sign-in path: a session opened before two-factor sign-in was turned on keeps
     refreshing but never opens the Control Center; one signed in with the code does, and keeps

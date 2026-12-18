@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { requestableRoles, roleLabel } from "@/lib/roles";
+import { requestableRoles, roleHome, roleLabel, signInHome } from "@/lib/roles";
 
 describe("requestableRoles (self-serve role acquisition, D12)", () => {
   it("offers owner + broker + liquidity_provider to a brand-new investor", () => {
@@ -30,5 +30,19 @@ describe("requestableRoles (self-serve role acquisition, D12)", () => {
     expect(roleLabel("liquidity_provider")).toBe("Liquidity Provider");
     expect(roleLabel("owner")).toBe("Property Owner");
     expect(roleLabel("weird")).toBe("weird");
+  });
+});
+
+describe("signInHome (where a member lands after signing in)", () => {
+  it("sends platform staff straight to the Control Center", () => {
+    expect(signInHome({ staff: true, active_role: "admin" })).toBe("/control-center");
+    expect(signInHome({ staff: true, active_role: "investor" })).toBe("/control-center");
+    expect(roleHome("admin")).toBe("/control-center");
+  });
+
+  it("sends everyone else to the dashboard of the role they use", () => {
+    expect(signInHome({ staff: false, active_role: "broker" })).toBe("/broker-dashboard");
+    expect(signInHome({ active_role: "investor" })).toBe("/dashboard");
+    expect(signInHome(null)).toBe("/dashboard");
   });
 });
